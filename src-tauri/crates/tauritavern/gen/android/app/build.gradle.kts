@@ -1,5 +1,6 @@
-import java.util.Properties
+import java.io.File
 import java.io.FileInputStream
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
@@ -16,6 +17,32 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        FileInputStream(keystorePropertiesFile).use { load(it) }
+    }
+}
+val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")?.trim().orEmpty()
+val releaseKeyPassword = keystoreProperties.getProperty("password")?.trim().orEmpty()
+val releaseStoreFilePath = keystoreProperties.getProperty("storeFile")?.trim().orEmpty()
+val resolvedReleaseStoreFile: File? =
+    if (releaseStoreFilePath.isEmpty()) {
+        null
+    } else {
+        val rawFile = File(releaseStoreFilePath)
+        when {
+            rawFile.isAbsolute -> rawFile
+            rootProject.file(releaseStoreFilePath).exists() -> rootProject.file(releaseStoreFilePath)
+            else -> file(releaseStoreFilePath)
+        }
+    }
+val hasReleaseSigning =
+    releaseKeyAlias.isNotEmpty() &&
+        releaseKeyPassword.isNotEmpty() &&
+        resolvedReleaseStoreFile != null &&
+        resolvedReleaseStoreFile.exists()
+
 android {
     compileSdk = 36
     namespace = "com.tauritavern.client"
@@ -29,16 +56,12 @@ android {
     }
     signingConfigs {
         create("release") {
-            val keystorePropertiesFile = rootProject.file("keystore.properties")
-            val keystoreProperties = Properties()
-            if (keystorePropertiesFile.exists()) {
-                keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+            if (hasReleaseSigning) {
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                storeFile = resolvedReleaseStoreFile
+                storePassword = releaseKeyPassword
             }
-
-            keyAlias = keystoreProperties["keyAlias"] as String
-            keyPassword = keystoreProperties["password"] as String
-            storeFile = file(keystoreProperties["storeFile"] as String)
-            storePassword = keystoreProperties["password"] as String
             // Some OEM installers read the v1 (JAR) certificate even though Android 7+ ignores it.
             enableV1Signing = true
             enableV2Signing = true
@@ -58,9 +81,17 @@ android {
             }
         }
         getByName("release") {
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "Android release signing config is unavailable (missing keystore.properties or keystore file); falling back to debug signing."
+                )
+                signingConfig = signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 *fileTree(".") {
                     include("**/*.pro")

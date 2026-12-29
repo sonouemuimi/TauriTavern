@@ -1,0 +1,150 @@
+name: Custom Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android-aarch64:
+    name: Build Android aarch64 Release APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Android host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Setup JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: "21"
+          distribution: temurin
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/crates/tauritavern/gen/android/**/*.gradle*
+            src-tauri/crates/tauritavern/gen/android/**/gradle-wrapper.properties
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Setup Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r29
+          link-to-sdk: true
+
+      - name: Configure Android compiler
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          sysroot="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          {
+            echo "AR_aarch64_linux_android=$toolchain/llvm-ar"
+            echo "CC_aarch64_linux_android=$toolchain/aarch64-linux-android24-clang"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$sysroot"
+          } >> "$GITHUB_ENV"
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - uses: pnpm/setup@v2
+        with:
+          runtime: node@22
+          cache: true
+          install: false
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Setup Android signing
+        id: android-signing
+        shell: bash
+        env:
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd src-tauri/crates/tauritavern/gen/android
+          keystore_path="$RUNNER_TEMP/keystore.jks"
+
+          if [[ -n "${ANDROID_KEY_BASE64}" && -n "${ANDROID_KEY_ALIAS}" && -n "${ANDROID_KEY_PASSWORD}" ]]; then
+            printf '%s' "${ANDROID_KEY_BASE64}" | base64 -d > "${keystore_path}"
+            key_alias="${ANDROID_KEY_ALIAS}"
+            key_password="${ANDROID_KEY_PASSWORD}"
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          else
+            key_alias="tauritavern-self-signed"
+            key_password="tauritavern-self-signed"
+            keytool -genkeypair -v \
+              -keystore "${keystore_path}" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "${key_alias}" \
+              -storepass "${key_password}" \
+              -keypass "${key_password}" \
+              -dname "CN=TauriTavern Custom, OU=SelfSigned, O=TauriTavern, L=Unknown, ST=Unknown, C=CN"
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          {
+            echo "keyAlias=${key_alias}"
+            echo "password=${key_password}"
+            echo "storeFile=${keystore_path}"
+          } > keystore.properties
+          echo "keystore_path=${keystore_path}" >> "$GITHUB_OUTPUT"
+
+      - name: Enable HTTP access for Android release APK
+        run: ./scripts/ci/configure-mobile-http.sh enable android
+
+      - name: Build Android aarch64 APK
+        env:
+          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: pnpm run android:build -- --verbose --apk --split-per-abi --target aarch64
+
+      - name: Collect release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-artifacts"
+          apk_found=0
+          while IFS= read -r -d '' apk; do
+            cp "$apk" "$RUNNER_TEMP/release-artifacts/"
+            apk_found=1
+          done < <(find src-tauri/crates/tauritavern/gen/android/app/build/outputs/apk/arm64/release -name "*.apk" -print0)
+
+          if [[ "$apk_found" -ne 1 ]]; then
+            echo "No release APK found!" >&2
+            exit 1
+          fi
+
+          if [[ "${{ steps.android-signing.outputs.generated }}" == "true" ]]; then
+            cp "${{ steps.android-signing.outputs.keystore_path }}" "$RUNNER_TEMP/release-artifacts/keystore.jks"
+          fi
+          ls -lh "$RUNNER_TEMP/release-artifacts"
+
+      - name: Upload APK (and generated keystore if any)
+        uses: actions/upload-artifact@v7
+        with:
+          name: TauriTavern-android-aarch64-release
+          path: ${{ runner.temp }}/release-artifacts/*
+          if-no-files-found: error
