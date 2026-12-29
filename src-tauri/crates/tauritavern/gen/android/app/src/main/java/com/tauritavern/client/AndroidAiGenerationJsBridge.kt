@@ -10,7 +10,12 @@ class AndroidAiGenerationJsBridge(
 ) {
   @JavascriptInterface
   fun onGenerationProgress(outputTokens: Long) {
-    mainHandler.post { notifier.onGenerationProgress(outputTokens) }
+    mainHandler.post { notifier.onGenerationProgress(outputTokens, null) }
+  }
+
+  @JavascriptInterface
+  fun onGenerationProgressForMode(outputTokens: Long, isMainGeneration: Boolean) {
+    mainHandler.post { notifier.onGenerationProgress(outputTokens, isMainGeneration) }
   }
 
   @JavascriptInterface

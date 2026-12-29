@@ -76,6 +76,8 @@ mod android {
     #[serde(rename_all = "camelCase")]
     struct StartArgs<'a> {
         task_id: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        character_name: Option<&'a str>,
     }
 
     #[derive(Serialize)]
@@ -93,11 +95,29 @@ mod android {
         }
 
         fn start(&self, task_id: &str, notice: GenerationNotice) -> Result<bool, DomainError> {
+            self.start_with_label(task_id, notice, None)
+        }
+
+        fn start_with_label(
+            &self,
+            task_id: &str,
+            notice: GenerationNotice,
+            character_name: Option<&str>,
+        ) -> Result<bool, DomainError> {
             if notice == GenerationNotice::Off {
                 return Ok(false);
             }
+            let character_name = character_name
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
             self.handle
-                .run_mobile_plugin::<()>("start", StartArgs { task_id })
+                .run_mobile_plugin::<()>(
+                    "start",
+                    StartArgs {
+                        task_id,
+                        character_name,
+                    },
+                )
                 .map_err(|error| {
                     DomainError::InternalError(format!(
                         "Failed to start Android generation foreground service: {error}"

@@ -13,6 +13,7 @@ import app.tauri.plugin.Plugin
 @InvokeArg
 class StartGenerationArgs {
   lateinit var taskId: String
+  var characterName: String? = null
 }
 
 @InvokeArg
@@ -36,7 +37,7 @@ class AiGenerationPlugin(
       val args = invoke.parseArgs(StartGenerationArgs::class.java)
       runOnMainThread {
         try {
-          notifier.onGenerationStart(args.taskId)
+          notifier.onGenerationStart(args.taskId, args.characterName)
         } catch (error: Exception) {
           Log.w(LOG_TAG, "Failed to start AI generation foreground service", error)
         } finally {

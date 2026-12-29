@@ -3,10 +3,11 @@
 /**
  * @param {{
  *   enabled: boolean;
+ *   isMainGeneration: boolean;
  *   chunkText: (data: string) => string;
  *   statusBridge: {
  *     supportsProgressUpdates: () => boolean;
- *     reportProgress: (outputTokens: number) => boolean;
+ *     reportProgress: (outputTokens: number, options?: { isMainGeneration?: boolean | undefined }) => boolean;
  *   };
  *   shouldReport: () => boolean;
  *   estimateTokenCount: (text: string) => number;
@@ -16,6 +17,7 @@
  */
 function createStreamProgressReporter({
     enabled,
+    isMainGeneration,
     chunkText,
     statusBridge,
     shouldReport,
@@ -76,7 +78,7 @@ function createStreamProgressReporter({
                 }
 
                 lastTokenCount = normalized;
-                statusBridge.reportProgress(normalized);
+                statusBridge.reportProgress(normalized, { isMainGeneration });
             } catch {
                 // Ignore non-JSON chunks (for example keep-alives).
             }
@@ -92,7 +94,7 @@ function createStreamProgressReporter({
  *   };
  *   statusBridge: {
  *     supportsProgressUpdates: () => boolean;
- *     reportProgress: (outputTokens: number) => boolean;
+ *     reportProgress: (outputTokens: number, options?: { isMainGeneration?: boolean | undefined }) => boolean;
  *     handlesCompletion: () => boolean;
  *   };
  *   shouldNotifyCompletion: () => boolean;
@@ -153,13 +155,18 @@ export function createGenerationLifecycleService({
     return {
         /**
          * `chunkText` reads the output text of one stream event in the caller's response format.
-         * @param {{ quiet: boolean; chunkText: (data: string) => string }} params
+         * @param {{
+         *   quiet: boolean;
+         *   isMainGeneration?: boolean | undefined;
+         *   chunkText: (data: string) => string;
+         * }} params
          */
-        createLifecycle({ quiet, chunkText }) {
+        createLifecycle({ quiet, isMainGeneration = !quiet, chunkText }) {
             let active = false;
-            let canReportProgress = false;
+            let canReportProgress = quiet;
             const progressReporter = createStreamProgressReporter({
-                enabled: !quiet,
+                enabled: true,
+                isMainGeneration,
                 chunkText,
                 statusBridge,
                 shouldReport: () => canReportProgress && shouldNotifyCompletion(),

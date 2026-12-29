@@ -30,8 +30,8 @@ import { createErrorStreamResponse, serveGenerationStream } from './generation-s
  */
 
 const ANDROID_GENERATION_BRIDGE_NAME = 'TauriTavernAndroidAiBridge';
-const ANDROID_LIVE_UPDATE_TOKEN_THROTTLE_MS = 4000;
-const ANDROID_LIVE_UPDATE_TOKEN_MIN_CHARS_DELTA = 160;
+const ANDROID_LIVE_UPDATE_TOKEN_THROTTLE_MS = 1500;
+const ANDROID_LIVE_UPDATE_TOKEN_MIN_CHARS_DELTA = 40;
 
 /**
  * Shallow-copies a plain object payload and normalizes non-objects to `{}`.
@@ -52,6 +52,17 @@ export function copyGenerationPayload(value) {
  */
 function isQuietRequest(payload) {
     return String(payload.type || '').trim().toLowerCase() === 'quiet';
+}
+
+/**
+ * Main chat replies carry a non-empty `char_name` and are not `quiet`.
+ * Extension/background streaming requests (e.g. rewrite, auto-tag, table summary) either set
+ * `type: 'quiet'` or omit `char_name`, so they render with the generic notification copy.
+ * @param {Record<string, unknown>} payload
+ * @returns {boolean}
+ */
+function isMainCharacterGeneration(payload) {
+    return !isQuietRequest(payload) && Boolean(String(payload.char_name || '').trim());
 }
 
 /**
@@ -164,7 +175,8 @@ export function createGenerationSessions(context) {
     }) {
         const nonStreamForm = payload.stream ? undefined : nonStream;
         const quiet = isQuietRequest(payload);
-        const lifecycle = lifecycles.createLifecycle({ quiet, chunkText });
+        const isMainGeneration = isMainCharacterGeneration(payload);
+        const lifecycle = lifecycles.createLifecycle({ quiet, isMainGeneration, chunkText });
         lifecycle.begin();
 
         try {

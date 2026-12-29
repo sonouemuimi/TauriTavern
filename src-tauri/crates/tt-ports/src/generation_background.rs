@@ -21,6 +21,15 @@ pub trait GenerationBackgroundRuntime: Send + Sync {
 
     fn start(&self, task_id: &str, notice: GenerationNotice) -> Result<bool, DomainError>;
 
+    fn start_with_label(
+        &self,
+        task_id: &str,
+        notice: GenerationNotice,
+        _character_name: Option<&str>,
+    ) -> Result<bool, DomainError> {
+        self.start(task_id, notice)
+    }
+
     fn report_progress(&self, _task_id: &str, _completed_units: u64) -> Result<(), DomainError> {
         Ok(())
     }

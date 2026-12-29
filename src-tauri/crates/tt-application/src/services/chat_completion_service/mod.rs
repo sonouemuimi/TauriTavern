@@ -10,7 +10,7 @@ use crate::dto::chat_completion_dto::{
 };
 use crate::errors::ApplicationError;
 use crate::services::generation_runtime::{
-    GenerationRuntime, RegisteredRequest, is_quiet, until_cancelled,
+    GenerationRuntime, RegisteredRequest, extract_main_character_name, is_quiet, until_cancelled,
 };
 use crate::services::hashing::hex_lower;
 use tt_domain::ios_policy::{IosPolicyActivationReport, IosPolicyScope};
@@ -542,8 +542,9 @@ impl ChatCompletionService {
         dto: ChatCompletionGenerateRequestDto,
     ) -> Result<Value, ApplicationError> {
         let quiet = is_quiet(&dto.payload);
+        let character_name = extract_main_character_name(&dto.payload);
         self.generation_runtime
-            .run_request(request, quiet, None, async {
+            .run_request_with_character(request, quiet, character_name.as_deref(), None, async {
                 Ok(self.execute_generate(dto, None).await?.body)
             })
             .await
@@ -585,11 +586,18 @@ impl ChatCompletionService {
         dto: ChatCompletionGenerateRequestDto,
     ) -> Result<(), ApplicationError> {
         let quiet = is_quiet(&dto.payload);
+        let character_name = extract_main_character_name(&dto.payload);
         let service = self.clone();
         self.generation_runtime
-            .start_stream(stream_id, quiet, None, move |sender, cancel| async move {
-                service.generate_stream(dto, sender, cancel).await
-            })
+            .start_stream_with_character(
+                stream_id,
+                quiet,
+                character_name,
+                None,
+                move |sender, cancel| async move {
+                    service.generate_stream(dto, sender, cancel).await
+                },
+            )
             .await
     }
 

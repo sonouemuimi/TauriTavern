@@ -146,8 +146,8 @@ Android AI 生成使用任务级 `dataSync` Foreground Service。Rust 生成运�
 
 当前通知渠道与槽位：
 
-- `KEEPALIVE_CHANNEL_ID` / `LIVE_UPDATE_CHANNEL_ID`（槽位 `42000`）：保持静音、无震动，仅用于生成中的前台服务保活与 Android 16+ 实时进度，不打扰手环/手表；
-- `COMPLETION_ALERT_CHANNEL_ID`（`tauritavern_ai_generation_completion_alert`，槽位从 `42001` 起递增轮换）：`IMPORTANCE_HIGH`、开启震动并保留系统默认提示音、`CATEGORY_MESSAGE`、`VISIBILITY_PUBLIC`、`setOngoing(false)`、`setOnlyAlertOnce(false)`、`setAutoCancel(true)`，用于主回复完成/失败及设置页手表测试通知，确保小米运动健康等手环转发服务能将其识别为全新高优先级消息；
+- `KEEPALIVE_CHANNEL_ID` / `LIVE_UPDATE_CHANNEL_ID`（槽位 `42000`）：保持静音、无震动，仅用于生成中的前台服务保活与 Android 16+ 实时进度，不打扰手环/手表；主正文（非 `quiet` 且带 `char_name`）显示 `AI生成中·<角色名>` / `输出<N>Token`，扩展流式请求显示 `AI 生成中` / `已输出 Token：<N>`；
+- `COMPLETION_ALERT_CHANNEL_ID`（`tauritavern_ai_generation_completion_alert`，槽位从 `42001` 起递增轮换）：`IMPORTANCE_HIGH`、开启震动并保留系统默认提示音、`CATEGORY_MESSAGE`、`VISIBILITY_PUBLIC`、`setOngoing(false)`、`setOnlyAlertOnce(false)`、`setAutoCancel(true)`，用于主回复完成/失败（带角色名时显示 `<角色名> 回复已就绪` / `<角色名> 生成失败`）及设置页手表测试通知，确保小米运动健康等手环转发服务能将其识别为全新高优先级消息；
 - 全部通知小图标使用 `R.drawable.ic_launcher_foreground`。
 
 生命周期契约：

@@ -207,10 +207,84 @@ test('Android native foreground service, watch alert channel, test bridge, and s
     assert.match(notifier, /fun triggerTestNotification\(delaySeconds: Int\)/);
 
     assert.match(plugin, /finally\s*\{\s*invoke\.resolve\(\)\s*\}/);
+    assert.match(plugin, /var characterName: String\? = null/);
     assert.match(jsBridge, /@JavascriptInterface[\s\S]*fun triggerTestNotification\(delaySeconds: Int\)/);
+    assert.match(jsBridge, /@JavascriptInterface[\s\S]*fun onGenerationProgressForMode\(outputTokens: Long,\s*isMainGeneration: Boolean\)/);
 
     assert.match(mainActivity, /WebSettings\.MIXED_CONTENT_ALWAYS_ALLOW/);
     assert.match(mainActivity, /setRendererPriorityPolicy\(WebView\.RENDERER_PRIORITY_IMPORTANT,\s*false\)/);
     assert.match(mainActivity, /override fun onActionModeStarted\(/);
     assert.match(mainActivity, /https:\/\/www\.zdic\.net\/hans\//);
+
+    const zhStrings = fs.readFileSync(path.join(ANDROID_MAIN_ROOT, 'res', 'values-zh-rCN', 'strings.xml'), 'utf8');
+    assert.match(zhStrings, /name="notification_ai_live_title_with_char">AI生成中·%1\$s</);
+    assert.match(zhStrings, /name="notification_ai_live_body_with_char">输出%1\$dToken</);
+    assert.match(zhStrings, /name="notification_ai_done_title_with_char">%1\$s 回复已就绪</);
+    assert.match(zhStrings, /name="notification_ai_live_title">AI 生成中</);
+    assert.match(zhStrings, /name="notification_ai_live_body">已输出 Token：%1\$d</);
+});
+
+test('streaming progress reports main and quiet plugin generations with distinct mode flags without prompting on quiet tasks', async () => {
+    const calls = [];
+    let prepareCount = 0;
+    const bridge = {
+        has(methodName) {
+            return ['supportsLiveUpdates', 'supportsNativeCompletion', 'onGenerationProgressForMode'].includes(methodName);
+        },
+        get(methodName) {
+            return methodName === 'supportsLiveUpdates' || methodName === 'supportsNativeCompletion';
+        },
+        call(methodName, ...args) {
+            calls.push([methodName, ...args]);
+            return true;
+        },
+    };
+    const statusBridge = createGenerationStatusBridge({ bridge });
+    const service = createGenerationLifecycleService({
+        notificationService: {
+            prepareForGeneration: async () => {
+                prepareCount += 1;
+                return true;
+            },
+            notifyIfAllowed: async () => {},
+        },
+        statusBridge,
+        shouldNotifyCompletion: () => true,
+        getNotificationTexts: () => ({
+            successTitle: 'done',
+            successBody: 'done',
+            failureTitle: 'failed',
+            failureBody: 'failed',
+        }),
+        normalizeFailureNotificationBody: (message) => message,
+        estimateTokenCount: (text) => text.length,
+        progressThrottleMs: 0,
+        progressMinCharsDelta: 1,
+    });
+
+    const quietPlugin = service.createLifecycle({
+        quiet: true,
+        isMainGeneration: false,
+        chunkText: (data) => data,
+    });
+    quietPlugin.begin();
+    quietPlugin.reportStreamChunk('plugin-text');
+    quietPlugin.finish({ success: true });
+    assert.equal(prepareCount, 0);
+
+    const mainReply = service.createLifecycle({
+        quiet: false,
+        isMainGeneration: true,
+        chunkText: (data) => data,
+    });
+    mainReply.begin();
+    await Promise.resolve();
+    mainReply.reportStreamChunk('main-reply-text');
+    mainReply.finish({ success: true });
+    assert.equal(prepareCount, 1);
+
+    assert.deepEqual(calls, [
+        ['onGenerationProgressForMode', 'plugin-text'.length, false],
+        ['onGenerationProgressForMode', 'main-reply-text'.length, true],
+    ]);
 });

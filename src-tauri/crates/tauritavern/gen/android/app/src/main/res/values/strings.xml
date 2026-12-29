@@ -9,17 +9,22 @@
     <string name="notification_channel_ai_completion_alert_description">High-priority alerts when AI generation finishes (with sound and vibration for phones and watches)</string>
 
     <string name="notification_ai_keepalive_title">Generating AI reply</string>
+    <string name="notification_ai_keepalive_title_with_char">Generating · %1$s</string>
     <string name="notification_ai_keepalive_body">TauriTavern will keep running in background</string>
 
     <string name="notification_ai_live_title">Generating AI reply</string>
+    <string name="notification_ai_live_title_with_char">Generating · %1$s</string>
     <string name="notification_ai_live_body">Tokens: %1$d</string>
+    <string name="notification_ai_live_body_with_char">%1$d tokens</string>
     <string name="notification_ai_live_short">Generating</string>
 
     <string name="notification_ai_done_title">AI reply is ready</string>
+    <string name="notification_ai_done_title_with_char">%1$s replied</string>
     <string name="notification_ai_done_body">Tap to return to TauriTavern</string>
     <string name="notification_ai_done_short">Ready</string>
 
     <string name="notification_ai_failed_title">AI reply failed</string>
+    <string name="notification_ai_failed_title_with_char">%1$s reply failed</string>
     <string name="notification_ai_failed_body">Tap to return to TauriTavern</string>
     <string name="notification_ai_failed_body_with_code">Error %1$d • Tap to return to TauriTavern</string>
     <string name="notification_ai_failed_short">Failed</string>

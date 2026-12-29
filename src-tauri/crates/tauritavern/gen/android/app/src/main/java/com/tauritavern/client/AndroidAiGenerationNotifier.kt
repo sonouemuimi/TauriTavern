@@ -20,12 +20,16 @@ class AndroidAiGenerationNotifier(
 ) {
   private val mainHandler = Handler(Looper.getMainLooper())
 
-  fun onGenerationStart(taskId: String) {
+  fun onGenerationStart(taskId: String, characterName: String? = null) {
     ContextCompat.startForegroundService(
       context,
       Intent(context, AiGenerationForegroundService::class.java).apply {
         action = AiGenerationForegroundService.ACTION_GENERATION_START
         putExtra(AiGenerationForegroundService.EXTRA_TASK_ID, taskId)
+        val trimmedName = characterName?.trim().orEmpty()
+        if (trimmedName.isNotEmpty()) {
+          putExtra(AiGenerationForegroundService.EXTRA_CHARACTER_NAME, trimmedName)
+        }
       },
     )
   }
@@ -35,12 +39,15 @@ class AndroidAiGenerationNotifier(
     cancelLastCompletionAlert(context)
   }
 
-  fun onGenerationProgress(outputTokens: Long) {
+  fun onGenerationProgress(outputTokens: Long, isMainGeneration: Boolean? = null) {
     try {
       context.startService(
         Intent(context, AiGenerationForegroundService::class.java).apply {
           action = AiGenerationForegroundService.ACTION_GENERATION_PROGRESS
           putExtra(AiGenerationForegroundService.EXTRA_OUTPUT_TOKENS, outputTokens)
+          if (isMainGeneration != null) {
+            putExtra(AiGenerationForegroundService.EXTRA_IS_MAIN_GENERATION, isMainGeneration)
+          }
         },
       )
     } catch (error: IllegalStateException) {

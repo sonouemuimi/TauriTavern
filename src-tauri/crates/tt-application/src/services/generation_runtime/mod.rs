@@ -87,14 +87,27 @@ impl GenerationRuntime {
         on_interrupt: Option<InterruptCleanup>,
         generation: impl Future<Output = Result<T, ApplicationError>>,
     ) -> Result<T, ApplicationError> {
+        self.run_request_with_character(request, quiet, None, on_interrupt, generation)
+            .await
+    }
+
+    pub async fn run_request_with_character<T>(
+        &self,
+        request: RegisteredRequest<'_>,
+        quiet: bool,
+        character_name: Option<&str>,
+        on_interrupt: Option<InterruptCleanup>,
+        generation: impl Future<Output = Result<T, ApplicationError>>,
+    ) -> Result<T, ApplicationError> {
         if request.is_cancelled() {
             return Err(DomainError::generation_cancelled_by_user().into());
         }
 
-        let background = GenerationBackgroundLease::start(
+        let background = GenerationBackgroundLease::start_with_label(
             self.background.as_ref(),
             request.id(),
             self.notice(quiet),
+            if quiet { None } else { character_name },
         );
         let result = until_cancelled(generation, request.receiver()).await;
         drop(request);
@@ -159,11 +172,36 @@ impl GenerationRuntime {
         F: FnOnce(GenerationStreamSender, GenerationCancelReceiver) -> Fut + Send + 'static,
         Fut: Future<Output = Result<(), ApplicationError>> + Send + 'static,
     {
+        self.start_stream_with_character(stream_id, quiet, None, on_interrupt, generate)
+            .await
+    }
+
+    pub async fn start_stream_with_character<F, Fut>(
+        self: &Arc<Self>,
+        stream_id: String,
+        quiet: bool,
+        character_name: Option<String>,
+        on_interrupt: Option<InterruptCleanup>,
+        generate: F,
+    ) -> Result<(), ApplicationError>
+    where
+        F: FnOnce(GenerationStreamSender, GenerationCancelReceiver) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<(), ApplicationError>> + Send + 'static,
+    {
         let cancel = self.streams.register(&stream_id).await?;
-        let background = GenerationBackgroundLease::start(
+        let label = if quiet {
+            None
+        } else {
+            character_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+        };
+        let background = GenerationBackgroundLease::start_with_label(
             self.background.as_ref(),
             &stream_id,
             self.notice(quiet),
+            label,
         );
         let runtime = self.clone();
         tokio::spawn(async move {
@@ -259,6 +297,18 @@ pub(crate) fn is_quiet(payload: &Map<String, Value>) -> bool {
         .get("type")
         .and_then(Value::as_str)
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("quiet"))
+}
+
+pub(crate) fn extract_main_character_name(payload: &Map<String, Value>) -> Option<String> {
+    if is_quiet(payload) {
+        return None;
+    }
+    payload
+        .get("char_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
 }
 
 pub(crate) async fn until_cancelled<T>(
@@ -541,6 +591,98 @@ mod tests {
                 "finish:sd:req-1:Succeeded:false",
                 "start:ext-bg:lease-1:Quiet",
                 "finish:ext-bg:lease-1:Succeeded:false",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn main_character_name_is_forwarded_only_for_non_quiet_main_generations() {
+        #[derive(Default)]
+        struct LabelRecordingBackground {
+            events: Mutex<Vec<String>>,
+        }
+
+        impl GenerationBackgroundRuntime for LabelRecordingBackground {
+            fn start(&self, task_id: &str, notice: GenerationNotice) -> Result<bool, DomainError> {
+                self.start_with_label(task_id, notice, None)
+            }
+
+            fn start_with_label(
+                &self,
+                task_id: &str,
+                notice: GenerationNotice,
+                character_name: Option<&str>,
+            ) -> Result<bool, DomainError> {
+                self.events.lock().unwrap().push(format!(
+                    "start:{task_id}:{notice:?}:{}",
+                    character_name.unwrap_or("-")
+                ));
+                Ok(true)
+            }
+
+            fn finish(
+                &self,
+                task_id: &str,
+                outcome: GenerationBackgroundOutcome,
+                notify_completion: bool,
+            ) -> Result<(), DomainError> {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("finish:{task_id}:{outcome:?}:{notify_completion}"));
+                Ok(())
+            }
+        }
+
+        let main_payload: Map<String, Value> = serde_json::from_value(serde_json::json!({
+            "type": "normal",
+            "char_name": "  基米  "
+        }))
+        .unwrap();
+        let quiet_payload: Map<String, Value> = serde_json::from_value(serde_json::json!({
+            "type": "quiet",
+            "char_name": "基米"
+        }))
+        .unwrap();
+        let plugin_payload: Map<String, Value> = serde_json::from_value(serde_json::json!({
+            "model": "gemini-2.5-pro",
+            "stream": true
+        }))
+        .unwrap();
+
+        assert_eq!(
+            extract_main_character_name(&main_payload).as_deref(),
+            Some("基米")
+        );
+        assert_eq!(extract_main_character_name(&quiet_payload), None);
+        assert_eq!(extract_main_character_name(&plugin_payload), None);
+
+        let recording = Arc::new(LabelRecordingBackground::default());
+        let runtime = GenerationRuntime::new(Some(recording.clone()), true);
+
+        let req_main = runtime.register_request("main-1").unwrap();
+        runtime
+            .run_request_with_character(req_main, false, Some("基米"), None, async {
+                Ok::<_, ApplicationError>(())
+            })
+            .await
+            .unwrap();
+
+        let req_plugin = runtime.register_request("plugin-1").unwrap();
+        runtime
+            .run_request_with_character(req_plugin, true, Some("基米"), None, async {
+                Ok::<_, ApplicationError>(())
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            *recording.events.lock().unwrap(),
+            [
+                "start:main-1:Standard:基米",
+                "finish:main-1:Succeeded:true",
+                "start:plugin-1:Quiet:-",
+                "finish:plugin-1:Succeeded:false",
             ]
         );
     }

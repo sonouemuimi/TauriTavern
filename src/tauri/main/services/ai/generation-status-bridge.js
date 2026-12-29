@@ -28,7 +28,8 @@ export function createGenerationStatusBridge({ bridge }) {
     }
 
     function supportsProgressUpdates() {
-        return supportsLiveUpdates() && bridge.has('onGenerationProgress');
+        return supportsLiveUpdates()
+            && (bridge.has('onGenerationProgressForMode') || bridge.has('onGenerationProgress'));
     }
 
     function handlesCompletion() {
@@ -42,10 +43,20 @@ export function createGenerationStatusBridge({ bridge }) {
 
     return {
         supportsProgressUpdates,
-        /** @param {number} outputTokens */
-        reportProgress(outputTokens) {
+        /**
+         * @param {number} outputTokens
+         * @param {{ isMainGeneration?: boolean | undefined }} [options]
+         */
+        reportProgress(outputTokens, options = {}) {
             if (!supportsProgressUpdates()) {
                 return false;
+            }
+
+            if (
+                typeof options.isMainGeneration === 'boolean'
+                && bridge.has('onGenerationProgressForMode')
+            ) {
+                return bridge.call('onGenerationProgressForMode', outputTokens, options.isMainGeneration);
             }
 
             return bridge.call('onGenerationProgress', outputTokens);

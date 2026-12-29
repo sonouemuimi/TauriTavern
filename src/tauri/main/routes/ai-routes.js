@@ -156,7 +156,16 @@ function buildErrorStreamChunk(content, payload) {
 function extractOpenAiChunkText(data) {
     const parsed = JSON.parse(data);
     const delta = parsed?.choices?.[0]?.delta;
-    return typeof delta?.content === 'string' ? delta.content : '';
+    let text = '';
+    if (typeof delta?.content === 'string') {
+        text += delta.content;
+    }
+    if (typeof delta?.reasoning_content === 'string') {
+        text += delta.reasoning_content;
+    } else if (typeof delta?.reasoning === 'string') {
+        text += delta.reasoning;
+    }
+    return text;
 }
 
 /**

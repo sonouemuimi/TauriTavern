@@ -18,15 +18,26 @@ impl GenerationBackgroundLease {
         task_id: &str,
         notice: GenerationNotice,
     ) -> Self {
-        let runtime = runtime.and_then(|runtime| match runtime.start(task_id, notice) {
-            Ok(true) => Some(runtime.clone()),
-            Ok(false) => None,
-            Err(error) => {
-                tracing::warn!(
-                    task_id,
-                    "Failed to protect AI generation in background: {error}"
-                );
-                None
+        Self::start_with_label(runtime, task_id, notice, None)
+    }
+
+    pub(super) fn start_with_label(
+        runtime: Option<&Arc<dyn GenerationBackgroundRuntime>>,
+        task_id: &str,
+        notice: GenerationNotice,
+        character_name: Option<&str>,
+    ) -> Self {
+        let runtime = runtime.and_then(|runtime| {
+            match runtime.start_with_label(task_id, notice, character_name) {
+                Ok(true) => Some(runtime.clone()),
+                Ok(false) => None,
+                Err(error) => {
+                    tracing::warn!(
+                        task_id,
+                        "Failed to protect AI generation in background: {error}"
+                    );
+                    None
+                }
             }
         });
 

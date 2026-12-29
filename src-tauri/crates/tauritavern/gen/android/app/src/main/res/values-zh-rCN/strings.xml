@@ -9,17 +9,22 @@
     <string name="notification_channel_ai_completion_alert_description">AI 生成完成后的高优先级震动提醒（适配手机与手表通知推送）</string>
 
     <string name="notification_ai_keepalive_title">少女祈祷中</string>
+    <string name="notification_ai_keepalive_title_with_char">AI生成中·%1$s</string>
     <string name="notification_ai_keepalive_body">TauriTavern 将在后台持续生成，请勿划掉</string>
 
     <string name="notification_ai_live_title">AI 生成中</string>
+    <string name="notification_ai_live_title_with_char">AI生成中·%1$s</string>
     <string name="notification_ai_live_body">已输出 Token：%1$d</string>
+    <string name="notification_ai_live_body_with_char">输出%1$dToken</string>
     <string name="notification_ai_live_short">生成中</string>
 
     <string name="notification_ai_done_title">AI 回复已就绪</string>
+    <string name="notification_ai_done_title_with_char">%1$s 回复已就绪</string>
     <string name="notification_ai_done_body">点按返回 TauriTavern</string>
     <string name="notification_ai_done_short">已完成</string>
 
     <string name="notification_ai_failed_title">AI 生成失败</string>
+    <string name="notification_ai_failed_title_with_char">%1$s 生成失败</string>
     <string name="notification_ai_failed_body">点按返回 TauriTavern</string>
     <string name="notification_ai_failed_body_with_code">错误 %1$d • 点按返回 TauriTavern</string>
     <string name="notification_ai_failed_short">失败</string>

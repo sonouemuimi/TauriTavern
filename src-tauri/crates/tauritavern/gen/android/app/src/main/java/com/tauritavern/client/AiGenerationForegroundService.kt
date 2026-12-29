@@ -22,6 +22,7 @@ class AiGenerationForegroundService : Service() {
   private data class PendingCompletionAlert(
     val success: Boolean,
     val statusCode: Int,
+    val characterName: String?,
   )
 
   private val notificationManager: NotificationManager by lazy {
@@ -32,7 +33,7 @@ class AiGenerationForegroundService : Service() {
   private var startedAtMs: Long = 0L
   private var outputTokens: Long = 0L
   private var latestStartId: Int = 0
-  private val activeTaskIds = mutableSetOf<String>()
+  private val activeTaskCharacters = linkedMapOf<String, String?>()
 
   private var wakeLock: PowerManager.WakeLock? = null
   private var wifiLock: WifiManager.WifiLock? = null
@@ -54,7 +55,7 @@ class AiGenerationForegroundService : Service() {
 
     when (intent?.action) {
       null -> {
-        if (activeTaskIds.isEmpty() && pendingGraceStopRunnable == null) {
+        if (activeTaskCharacters.isEmpty() && pendingGraceStopRunnable == null) {
           stopSelf(startId)
         }
       }
@@ -75,7 +76,7 @@ class AiGenerationForegroundService : Service() {
     }
     cancelGraceStop()
     clearPendingCompletionAlert()
-    activeTaskIds.clear()
+    activeTaskCharacters.clear()
     releaseKeepAliveLocks()
     stopForeground(STOP_FOREGROUND_REMOVE)
     super.onDestroy()
@@ -85,7 +86,7 @@ class AiGenerationForegroundService : Service() {
     Log.w(LOG_TAG, "AI generation foreground service reached the Android time limit")
     cancelGraceStop()
     clearPendingCompletionAlert()
-    activeTaskIds.clear()
+    activeTaskCharacters.clear()
     stopForegroundAndSelf(startId)
   }
 
@@ -93,30 +94,39 @@ class AiGenerationForegroundService : Service() {
     return Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
   }
 
+  private fun currentDisplayCharacterName(): String? {
+    return activeTaskCharacters.values.lastOrNull { !it.isNullOrBlank() }
+  }
+
   private fun handleGenerationStart(extras: Bundle) {
     val taskId = requireTaskId(extras)
+    val characterName = normalizeCharacterName(extras.getString(EXTRA_CHARACTER_NAME))
+    val hadActiveTasks = activeTaskCharacters.isNotEmpty()
+    val previousCharacterName = currentDisplayCharacterName()
+
     cancelGraceStop()
     // Pause any 2.5s completion alert debounce while follow-up extension tasks run,
     // keeping pendingCompletionAlert so the alert fires once everything settles.
     cancelPendingCompletionTimer()
     acquireOrRenewKeepAliveLocks()
 
-    if (activeTaskIds.isEmpty()) {
+    activeTaskCharacters[taskId] = characterName
+    val nextCharacterName = currentDisplayCharacterName()
+    if (!hadActiveTasks || previousCharacterName != nextCharacterName) {
       startedAtMs = System.currentTimeMillis()
       outputTokens = 0L
     }
-    activeTaskIds.add(taskId)
 
     if (!supportsLiveUpdates()) {
-      startForegroundCompat(buildKeepAliveNotification())
+      startForegroundCompat(buildKeepAliveNotification(nextCharacterName))
       return
     }
 
-    startForegroundCompat(buildLiveUpdateGeneratingNotification())
+    startForegroundCompat(buildLiveUpdateGeneratingNotification(nextCharacterName))
   }
 
   private fun handleGenerationProgress(extras: Bundle, startId: Int) {
-    if (activeTaskIds.isEmpty()) {
+    if (activeTaskCharacters.isEmpty()) {
       if (pendingGraceStopRunnable == null) {
         stopSelf(startId)
       }
@@ -124,13 +134,30 @@ class AiGenerationForegroundService : Service() {
     }
     check(extras.containsKey(EXTRA_OUTPUT_TOKENS)) { "Missing output token count extra" }
 
+    val displayCharacterName = currentDisplayCharacterName()
+    val hasActiveMainTask = displayCharacterName != null
+    if (extras.containsKey(EXTRA_IS_MAIN_GENERATION)) {
+      val reportedFromMain = extras.getBoolean(EXTRA_IS_MAIN_GENERATION)
+      if (hasActiveMainTask && !reportedFromMain) {
+        // Keep displaying the main character reply token count while it is still active.
+        return
+      }
+      if (!hasActiveMainTask && reportedFromMain) {
+        // Ignore stale progress ticks emitted just after the main task finished.
+        return
+      }
+    }
+
     outputTokens = extras.getLong(EXTRA_OUTPUT_TOKENS)
 
     if (!supportsLiveUpdates()) {
       return
     }
 
-    notificationManager.notify(NOTIFICATION_ID, buildLiveUpdateGeneratingNotification())
+    notificationManager.notify(
+      NOTIFICATION_ID,
+      buildLiveUpdateGeneratingNotification(displayCharacterName),
+    )
   }
 
   private fun handleGenerationFinish(extras: Bundle, startId: Int) {
@@ -148,19 +175,39 @@ class AiGenerationForegroundService : Service() {
     val statusCode = extras.getInt(EXTRA_STATUS_CODE)
     val showCompletionNotification = extras.getBoolean(EXTRA_SHOW_COMPLETION_NOTIFICATION)
 
-    if (!activeTaskIds.remove(taskId)) {
+    val previousCharacterName = currentDisplayCharacterName()
+    val wasTracked = activeTaskCharacters.containsKey(taskId)
+    val finishedCharacterName = activeTaskCharacters.remove(taskId)
+    if (!wasTracked) {
       Log.w(LOG_TAG, "Ignoring completion for unknown AI generation task: $taskId")
     }
 
     if (showCompletionNotification && outcome != OUTCOME_CANCELLED) {
+      val resolvedAlertCharacter = finishedCharacterName ?: pendingCompletionAlert?.characterName
       pendingCompletionAlert =
         PendingCompletionAlert(
           success = outcome == OUTCOME_SUCCEEDED,
           statusCode = statusCode,
+          characterName = resolvedAlertCharacter,
         )
     }
 
-    if (activeTaskIds.isNotEmpty()) {
+    if (activeTaskCharacters.isNotEmpty()) {
+      val remainingCharacterName = currentDisplayCharacterName()
+      if (previousCharacterName != remainingCharacterName) {
+        outputTokens = 0L
+        if (supportsLiveUpdates()) {
+          notificationManager.notify(
+            NOTIFICATION_ID,
+            buildLiveUpdateGeneratingNotification(remainingCharacterName),
+          )
+        } else {
+          notificationManager.notify(
+            NOTIFICATION_ID,
+            buildKeepAliveNotification(remainingCharacterName),
+          )
+        }
+      }
       return
     }
 
@@ -175,12 +222,12 @@ class AiGenerationForegroundService : Service() {
     cancelPendingCompletionTimer()
     val runnable = Runnable {
       pendingCompletionRunnable = null
-      if (activeTaskIds.isNotEmpty()) {
+      if (activeTaskCharacters.isNotEmpty()) {
         return@Runnable
       }
       val alert = pendingCompletionAlert ?: return@Runnable
       pendingCompletionAlert = null
-      notifyCompletionNotification(alert.success, alert.statusCode)
+      notifyCompletionNotification(alert.success, alert.statusCode, alert.characterName)
     }
     pendingCompletionRunnable = runnable
     mainHandler.postDelayed(runnable, COMPLETION_DEBOUNCE_MS)
@@ -201,7 +248,7 @@ class AiGenerationForegroundService : Service() {
     latestStartId = startId
     val runnable = Runnable {
       pendingGraceStopRunnable = null
-      if (activeTaskIds.isNotEmpty()) {
+      if (activeTaskCharacters.isNotEmpty()) {
         return@Runnable
       }
       clearPendingCompletionAlert()
@@ -299,7 +346,11 @@ class AiGenerationForegroundService : Service() {
     stopSelfResult(startId)
   }
 
-  private fun notifyCompletionNotification(success: Boolean, statusCode: Int) {
+  private fun notifyCompletionNotification(
+    success: Boolean,
+    statusCode: Int,
+    characterName: String?,
+  ) {
     if (AndroidAppPresence.isForegroundInteractive()) {
       return
     }
@@ -307,9 +358,9 @@ class AiGenerationForegroundService : Service() {
     AndroidAiGenerationNotifier.postCompletionAlert(
       this,
       if (success) {
-        buildCompletionSuccessNotification()
+        buildCompletionSuccessNotification(characterName)
       } else {
-        buildCompletionFailureNotification(statusCode)
+        buildCompletionFailureNotification(statusCode, characterName)
       },
     )
   }
@@ -327,10 +378,17 @@ class AiGenerationForegroundService : Service() {
     startForeground(NOTIFICATION_ID, notification)
   }
 
-  private fun buildKeepAliveNotification(): Notification {
+  private fun buildKeepAliveNotification(characterName: String?): Notification {
+    val compactName = truncateDisplayName(characterName, LIVE_ISLAND_MAX_NAME_UNITS)
+    val title =
+      if (compactName != null) {
+        getString(R.string.notification_ai_keepalive_title_with_char, compactName)
+      } else {
+        getString(R.string.notification_ai_keepalive_title)
+      }
     return NotificationCompat.Builder(this, AndroidAiGenerationNotifier.KEEPALIVE_CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_launcher_foreground)
-      .setContentTitle(getString(R.string.notification_ai_keepalive_title))
+      .setContentTitle(title)
       .setContentText(getString(R.string.notification_ai_keepalive_body))
       .setCategory(NotificationCompat.CATEGORY_SERVICE)
       .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -341,7 +399,7 @@ class AiGenerationForegroundService : Service() {
       .build()
   }
 
-  private fun buildLiveUpdateGeneratingNotification(): Notification {
+  private fun buildLiveUpdateGeneratingNotification(characterName: String?): Notification {
     val pointColor = 0xFFECB7FF.toInt()
     val segmentColor = 0xFF86F7FA.toInt()
 
@@ -366,8 +424,19 @@ class AiGenerationForegroundService : Service() {
         )
         .setProgressTrackerIcon(IconCompat.createWithResource(this, R.drawable.ic_launcher_foreground))
 
-    val title = getString(R.string.notification_ai_live_title)
-    val body = getString(R.string.notification_ai_live_body, outputTokens)
+    val compactName = truncateDisplayName(characterName, LIVE_ISLAND_MAX_NAME_UNITS)
+    val title =
+      if (compactName != null) {
+        getString(R.string.notification_ai_live_title_with_char, compactName)
+      } else {
+        getString(R.string.notification_ai_live_title)
+      }
+    val body =
+      if (compactName != null) {
+        getString(R.string.notification_ai_live_body_with_char, outputTokens)
+      } else {
+        getString(R.string.notification_ai_live_body, outputTokens)
+      }
 
     return NotificationCompat.Builder(this, AndroidAiGenerationNotifier.LIVE_UPDATE_CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_launcher_foreground)
@@ -388,10 +457,17 @@ class AiGenerationForegroundService : Service() {
       .build()
   }
 
-  private fun buildCompletionSuccessNotification(): Notification {
+  private fun buildCompletionSuccessNotification(characterName: String?): Notification {
+    val alertName = truncateDisplayName(characterName, COMPLETION_ALERT_MAX_NAME_UNITS)
+    val title =
+      if (alertName != null) {
+        getString(R.string.notification_ai_done_title_with_char, alertName)
+      } else {
+        getString(R.string.notification_ai_done_title)
+      }
     return NotificationCompat.Builder(this, AndroidAiGenerationNotifier.COMPLETION_ALERT_CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_launcher_foreground)
-      .setContentTitle(getString(R.string.notification_ai_done_title))
+      .setContentTitle(title)
       .setContentText(getString(R.string.notification_ai_done_body))
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -404,8 +480,17 @@ class AiGenerationForegroundService : Service() {
       .build()
   }
 
-  private fun buildCompletionFailureNotification(statusCode: Int): Notification {
-    val title = getString(R.string.notification_ai_failed_title)
+  private fun buildCompletionFailureNotification(
+    statusCode: Int,
+    characterName: String?,
+  ): Notification {
+    val alertName = truncateDisplayName(characterName, COMPLETION_ALERT_MAX_NAME_UNITS)
+    val title =
+      if (alertName != null) {
+        getString(R.string.notification_ai_failed_title_with_char, alertName)
+      } else {
+        getString(R.string.notification_ai_failed_title)
+      }
     val body =
       if (statusCode > 0) {
         getString(R.string.notification_ai_failed_body_with_code, statusCode)
@@ -428,6 +513,31 @@ class AiGenerationForegroundService : Service() {
       .build()
   }
 
+  private fun normalizeCharacterName(raw: String?): String? {
+    val normalized = raw?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+    return normalized.ifEmpty { null }
+  }
+
+  private fun truncateDisplayName(raw: String?, maxUnits: Int): String? {
+    val name = normalizeCharacterName(raw) ?: return null
+    var units = 0
+    val builder = StringBuilder()
+    var index = 0
+    while (index < name.length) {
+      val codePoint = name.codePointAt(index)
+      val charCount = Character.charCount(codePoint)
+      val width = if (codePoint <= 0x007F) 1 else 2
+      if (units + width > maxUnits) {
+        builder.append('…')
+        return builder.toString()
+      }
+      builder.appendCodePoint(codePoint)
+      units += width
+      index += charCount
+    }
+    return name
+  }
+
   companion object {
     private const val LOG_TAG = "TauriTavernAI"
     private const val WAKE_LOCK_TAG = "TauriTavern:AiGenerationKeepAlive"
@@ -435,6 +545,8 @@ class AiGenerationForegroundService : Service() {
     private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
     private const val GRACE_PERIOD_MS = 25_000L
     private const val COMPLETION_DEBOUNCE_MS = 2_500L
+    private const val LIVE_ISLAND_MAX_NAME_UNITS = 12
+    private const val COMPLETION_ALERT_MAX_NAME_UNITS = 28
 
     @Volatile
     private var activeInstance: AiGenerationForegroundService? = null
@@ -453,7 +565,9 @@ class AiGenerationForegroundService : Service() {
     const val ACTION_GENERATION_FINISH = "com.tauritavern.client.action.AI_GENERATION_FINISH"
 
     const val EXTRA_TASK_ID = "com.tauritavern.client.extra.TASK_ID"
+    const val EXTRA_CHARACTER_NAME = "com.tauritavern.client.extra.CHARACTER_NAME"
     const val EXTRA_OUTPUT_TOKENS = "com.tauritavern.client.extra.OUTPUT_TOKENS"
+    const val EXTRA_IS_MAIN_GENERATION = "com.tauritavern.client.extra.IS_MAIN_GENERATION"
     const val EXTRA_OUTCOME = "com.tauritavern.client.extra.OUTCOME"
     const val EXTRA_STATUS_CODE = "com.tauritavern.client.extra.STATUS_CODE"
     const val EXTRA_SHOW_COMPLETION_NOTIFICATION =
