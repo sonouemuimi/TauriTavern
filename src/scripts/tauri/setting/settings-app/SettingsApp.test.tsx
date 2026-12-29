@@ -85,6 +85,7 @@ function createActions(overrides: Partial<SettingsActions> = {}): SettingsAction
         openBackendLogs: () => Promise.resolve(),
         openRequestInspector: () => Promise.resolve(),
         openSync: () => Promise.resolve(),
+        triggerTestNotification: () => Promise.resolve(),
         ...overrides,
     };
 }
@@ -98,6 +99,7 @@ function createOptions(overrides: Partial<SettingsMountOptions> = {}): SettingsM
                 supportsCloseToTrayOnClose: true,
                 supportsDataRootSelection: true,
                 backgroundShowsProgressUi: false,
+                supportsAndroidTestNotification: false,
             },
             values: createValues(),
             dataRoot: {
@@ -251,6 +253,7 @@ test('iOS proxy repair path: an enabled proxy can be disabled but not re-enabled
         supportsCloseToTrayOnClose: false,
         supportsDataRootSelection: false,
         backgroundShowsProgressUi: false,
+        supportsAndroidTestNotification: false,
     };
     options.viewModel.values = createValues({
         requestProxy: { enabled: true, url: 'http://127.0.0.1:7890', bypass: ['localhost'] },
@@ -363,4 +366,28 @@ test('the keys exposure switch shows only what the host stored', async () => {
     expect(toggle.checked).toBe(true);
     expect(toggle.disabled).toBe(false);
     expect(requested).toEqual([true, true]);
+});
+
+test('Android watch notification test buttons appear under Interface and pass delay seconds', async () => {
+    const user = userEvent.setup();
+    const delays: number[] = [];
+
+    const hiddenMount = mountApp();
+    expect(within(hiddenMount.container).queryByRole('button', { name: 'Send Test Notification Now' })).toBeNull();
+    expect(within(hiddenMount.container).queryByRole('button', { name: 'Send in 5s (Lock Screen Test)' })).toBeNull();
+
+    const options = createOptions({
+        actions: createActions({
+            triggerTestNotification: (delaySeconds: number) => {
+                delays.push(delaySeconds);
+                return Promise.resolve();
+            },
+        }),
+    });
+    options.viewModel.capabilities.supportsAndroidTestNotification = true;
+
+    const { container } = mountApp(options);
+    await user.click(within(container).getByRole('button', { name: 'Send Test Notification Now' }));
+    await user.click(within(container).getByRole('button', { name: 'Send in 5s (Lock Screen Test)' }));
+    expect(delays).toEqual([0, 5]);
 });

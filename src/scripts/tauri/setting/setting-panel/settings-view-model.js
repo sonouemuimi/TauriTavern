@@ -11,6 +11,15 @@ import { getActiveIosPolicyCapabilities } from '../../../tauritavern/ios-policy.
 import { isOledBackgroundEnabled } from '../oled-background.js';
 import { createDataRootState, createTauriTavernSettingsState } from './settings-state.js';
 
+function supportsAndroidTestNotification() {
+    try {
+        const hostWindow = /** @type {any} */ (globalThis);
+        return typeof hostWindow?.TauriTavernAndroidAiBridge?.triggerTestNotification === 'function';
+    } catch {
+        return false;
+    }
+}
+
 /**
  * @param {{ backgroundShowsProgressUi: boolean }} notificationState
  */
@@ -24,6 +33,7 @@ export function resolveTauriTavernSettingsCapabilities(notificationState) {
         supportsCloseToTrayOnClose: hostPlatform() === 'windows',
         supportsDataRootSelection,
         backgroundShowsProgressUi: notificationState.backgroundShowsProgressUi,
+        supportsAndroidTestNotification: supportsAndroidTestNotification(),
     };
 }
 

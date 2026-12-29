@@ -34,14 +34,15 @@ class AiGenerationPlugin(
   fun start(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(StartGenerationArgs::class.java)
-      mainHandler.post {
+      runOnMainThread {
         try {
           notifier.onGenerationStart(args.taskId)
         } catch (error: Exception) {
           Log.w(LOG_TAG, "Failed to start AI generation foreground service", error)
+        } finally {
+          invoke.resolve()
         }
       }
-      invoke.resolve()
     } catch (error: Exception) {
       invoke.reject(error.message)
     }
@@ -51,7 +52,7 @@ class AiGenerationPlugin(
   fun finish(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(FinishGenerationArgs::class.java)
-      mainHandler.post {
+      runOnMainThread {
         try {
           notifier.onGenerationFinish(
             taskId = args.taskId,
@@ -61,11 +62,20 @@ class AiGenerationPlugin(
           )
         } catch (error: Exception) {
           Log.w(LOG_TAG, "Failed to finish AI generation foreground service", error)
+        } finally {
+          invoke.resolve()
         }
       }
-      invoke.resolve()
     } catch (error: Exception) {
       invoke.reject(error.message)
+    }
+  }
+
+  private fun runOnMainThread(block: () -> Unit) {
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      block()
+    } else {
+      mainHandler.post(block)
     }
   }
 

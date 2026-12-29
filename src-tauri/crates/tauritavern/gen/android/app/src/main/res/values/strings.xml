@@ -5,6 +5,8 @@
     <string name="notification_channel_ai_generation_description">Keeps AI generation alive in background</string>
     <string name="notification_channel_ai_live_updates_name">AI Live Updates</string>
     <string name="notification_channel_ai_live_updates_description">Live updates for AI generation</string>
+    <string name="notification_channel_ai_completion_alert_name">AI Completion Alerts</string>
+    <string name="notification_channel_ai_completion_alert_description">High-priority alerts when AI generation finishes (with sound and vibration for phones and watches)</string>
 
     <string name="notification_ai_keepalive_title">Generating AI reply</string>
     <string name="notification_ai_keepalive_body">TauriTavern will keep running in background</string>
@@ -21,4 +23,10 @@
     <string name="notification_ai_failed_body">Tap to return to TauriTavern</string>
     <string name="notification_ai_failed_body_with_code">Error %1$d • Tap to return to TauriTavern</string>
     <string name="notification_ai_failed_short">Failed</string>
+
+    <string name="notification_ai_test_title">Test notification</string>
+    <string name="notification_ai_test_body">If you see this alert or your watch vibrates, completion alerts are working.</string>
+
+    <string name="action_mode_browser_search">Search in Browser</string>
+    <string name="action_mode_zdic_lookup">Look up on Zdic</string>
 </resources>

@@ -135,26 +135,29 @@ Android AI 生成使用任务级 `dataSync` Foreground Service。Rust 生成运�
 
 执行契约：
 
-- 第一个生成任务开始时，由 Rust 通过原生 Tauri plugin 启动 `AiGenerationForegroundService`。TauriTavern 设置中关闭“生成通知”时，任务的提示级别（`GenerationNotice`）为 `Off`，不启动前台服务，因为它必须显示通知；
-- 并发任务通过稳定 task id 计数，共享一个 FGS；
-- 最后一个任务成功、失败或取消后立即 `stopForeground()` + `stopSelfResult()`；
+- 第一个生成任务开始时，由 Rust 通过原生 Tauri plugin 启动 `AiGenerationForegroundService`；`AiGenerationPlugin.start/finish` 会等待主线程派发完 FGS Intent 后再 `invoke.resolve()`，消除 Rust 侧在 FGS 尚未启动前抢跑发包的竞态。TauriTavern 设置中关闭“生成通知”时，任务的提示级别（`GenerationNotice`）为 `Off`，不启动前台服务；
+- 并发任务通过稳定 task id 计数，共享一个 FGS；除主正文流外，`/api/sd/*` 生图服务（`StableDiffusionService`）以及前端跨域外部 AI/生图 `POST` 请求（`interceptors.js` 经 `begin_generation_background_lease` / `end_generation_background_lease`）均以 `quiet` 后台租约接入保活；
+- 运行及宽限期内持有带安全超时上限（30 分钟）的 `PowerManager.PARTIAL_WAKE_LOCK` 与 `WifiManager.WifiLock`（`WIFI_MODE_FULL_LOW_LATENCY` / `WIFI_MODE_FULL_HIGH_PERF`），并在 `MainActivity.onWebViewCreate` 中设置 `RENDERER_PRIORITY_IMPORTANT`（`waivedWhenNotVisible = false`），防止切后台/锁屏时系统断网或冻结扩展定时器；
+- 最后一个任务结束后保留 **25 秒停服宽限期**（`GRACE_PERIOD_MS = 25_000L`）：期间若前端扩展立刻发起后续改写、打 tag 或生图请求，直接取消待停服回调并无缝复用当前 FGS；25 秒到期且无活跃任务后再 `stopForeground(STOP_FOREGROUND_REMOVE)` + `stopSelfResult()` 并释放 WakeLock / WifiLock；
 - Service 使用 `START_NOT_STICKY`，不会在没有真实生成任务时被系统复活；
-- Android 15+ `dataSync` 超时时通过 `onTimeout()` 立即释放 FGS，但不把平台保护到期升级为生成失败；
-- 应用启动本身不再启动保活服务，避免无任务时消耗 Android 的后台 FGS 配额。
+- Android 15+ `dataSync` 超时时通过 `onTimeout()` 立即清理待执行回调、释放锁并停止 FGS，不把平台保护到期升级为生成失败；
+- 应用启动本身不再启动保活服务，避免无任务时消耗 Android 的后台 FGS 配额；
 - 原生插件不可用或 FGS 启停失败只记录警告；生成仍按真实 provider 结果继续，不阻塞应用启动或生成。
 
-当前通知槽位：
+当前通知渠道与槽位：
 
-- `42000`：前台服务保活通知，只维持 Android 后台执行契约；
-- `42001`：生成完成通知，表示需要用户知晓的一次完成/失败结果。
+- `KEEPALIVE_CHANNEL_ID` / `LIVE_UPDATE_CHANNEL_ID`（槽位 `42000`）：保持静音、无震动，仅用于生成中的前台服务保活与 Android 16+ 实时进度，不打扰手环/手表；
+- `COMPLETION_ALERT_CHANNEL_ID`（`tauritavern_ai_generation_completion_alert`，槽位从 `42001` 起递增轮换）：`IMPORTANCE_HIGH`、开启震动并保留系统默认提示音、`CATEGORY_MESSAGE`、`VISIBILITY_PUBLIC`、`setOngoing(false)`、`setOnlyAlertOnce(false)`、`setAutoCancel(true)`，用于主回复完成/失败及设置页手表测试通知，确保小米运动健康等手环转发服务能将其识别为全新高优先级消息；
+- 全部通知小图标使用 `R.drawable.ic_launcher_foreground`。
 
 生命周期契约：
 
 - 应用前台可交互态定义为 `Activity resumed && window focused`；
-- 应用进入前台可交互态、冷启动、或收到新的 launch intent 时，只清除 `42001`；
-- 任务结束时刻按当前最新设置计算 `notify_completion`（非 quiet 且“生成通知”仍开启时为 `true`）；应用已经前台可交互、任务被取消或生成中途已关闭“生成通知”时不发布；
-- 发布新的完成通知前先清除旧的 `42001`，避免 fixed notification id 上的静默复用；
-- 完成通知不使用 `onlyAlertOnce`；保活/进度通知仍可使用，避免 token 进度频繁打扰。
+- 应用进入前台可交互态、冷启动、或收到新的 launch intent 时，取消尚未发出的 2.5 秒延迟完成提醒并清除最近一条完成通知 ID；
+- 主正文（非 quiet 且未取消）结束时记录待发完成提醒，在全部活跃任务归零后等待 **2.5 秒**静默期再推送；若期间扩展紧接着发起 `quiet` 后处理/生图请求，则暂停倒计时并等扩展任务也归零静默 2.5 秒后再推送；若用户在等待期间切回前台，则自动取消不打扰；
+- 每次发送完成通知或测试通知前先取消上一条完成通知 ID 并递增分配新 ID，避免固定 ID 静默覆写；
+- 设置页在 Android 上通过 `TauriTavernAndroidAiBridge.triggerTestNotification(delaySeconds)` 提供立即与 5 秒延迟（适配锁屏测手表）的高优先级测试通知，测试通知不受 `isForegroundInteractive()` 拦截；
+- `MainActivity.onActionModeStarted` 为文本浮动选区菜单追加「浏览器搜索」与「查汉典」，通过系统默认外部浏览器打开而不手改 `generated/RustWebView.kt`。
 
 维护原则：
 

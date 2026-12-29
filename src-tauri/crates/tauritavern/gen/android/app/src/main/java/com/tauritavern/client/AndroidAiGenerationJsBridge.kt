@@ -23,6 +23,11 @@ class AndroidAiGenerationJsBridge(
     return true
   }
 
+  @JavascriptInterface
+  fun triggerTestNotification(delaySeconds: Int) {
+    mainHandler.post { notifier.triggerTestNotification(delaySeconds) }
+  }
+
   companion object {
     const val INTERFACE_NAME = "TauriTavernAndroidAiBridge"
   }

@@ -1,11 +1,56 @@
 import { createAbortError, isAbortError } from './kernel/abort-error.js';
 import { streamResponse } from './http-utils.js';
 
+const EXTERNAL_AI_POST_PATH_MARKERS = [
+    '/ai/generate-image',
+    '/ai/encode-vibe',
+    '/v1/chat/completions',
+    '/v1/messages',
+    '/v1/images/',
+    '/sdapi/v1/',
+    ':generatecontent',
+    ':streamgeneratecontent',
+];
+
+function resolveRequestMethod(input, init) {
+    if (init && typeof init === 'object' && typeof init.method === 'string' && init.method.trim()) {
+        return init.method.trim().toUpperCase();
+    }
+
+    if (input && typeof input === 'object' && 'method' in input && typeof input.method === 'string' && input.method.trim()) {
+        return input.method.trim().toUpperCase();
+    }
+
+    return 'GET';
+}
+
+export function shouldProtectExternalFetch(requestUrl, input, init, currentOrigin) {
+    if (!requestUrl || (requestUrl.protocol !== 'http:' && requestUrl.protocol !== 'https:')) {
+        return false;
+    }
+
+    if (currentOrigin && requestUrl.origin === currentOrigin) {
+        return false;
+    }
+
+    if (resolveRequestMethod(input, init) !== 'POST') {
+        return false;
+    }
+
+    const pathname = String(requestUrl.pathname || '').toLowerCase();
+    if (pathname === '/prompt' || pathname.endsWith('/prompt')) {
+        return true;
+    }
+
+    return EXTERNAL_AI_POST_PATH_MARKERS.some((marker) => pathname.includes(marker));
+}
+
 export function createInterceptors({
     originalFetch,
     canHandleRequest,
     toUrl,
     routeRequest,
+    protectExternalRequest = null,
 }) {
     const fetchPatchState = new WeakMap();
     const ajaxPatchState = new WeakMap();
@@ -145,8 +190,21 @@ export function createInterceptors({
                 throw createAbortError();
             }
 
-            const requestUrl = toUrl(input, resolveWindowBaseUrl(targetWindow));
+            const baseUrl = resolveWindowBaseUrl(targetWindow);
+            const requestUrl = toUrl(input, baseUrl);
             if (!requestUrl || !canHandleRequest(requestUrl, input, init, targetWindow)) {
+                let currentOrigin = window.location.origin;
+                try {
+                    currentOrigin = new URL(baseUrl).origin;
+                } catch {
+                    // Fallback to main window origin.
+                }
+                if (
+                    typeof protectExternalRequest === 'function'
+                    && shouldProtectExternalFetch(requestUrl, input, init, currentOrigin)
+                ) {
+                    return protectExternalRequest(requestUrl, () => delegateFetch(input, init));
+                }
                 return delegateFetch(input, init);
             }
 

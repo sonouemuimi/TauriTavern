@@ -17,6 +17,7 @@ export type SettingsCapabilities = {
     supportsCloseToTrayOnClose: boolean;
     supportsDataRootSelection: boolean;
     backgroundShowsProgressUi: boolean;
+    supportsAndroidTestNotification: boolean;
 };
 
 export type ChatBackupStorageStats = {
@@ -205,6 +206,7 @@ export type SettingsActions = {
     openBackendLogs: () => Promise<unknown>;
     openRequestInspector: () => Promise<unknown>;
     openSync: () => Promise<unknown>;
+    triggerTestNotification: (delaySeconds: number) => Promise<unknown>;
 };
 
 export type SettingsMountOptions = {
@@ -235,6 +237,7 @@ const REQUIRED_ACTIONS = [
     'openBackendLogs',
     'openRequestInspector',
     'openSync',
+    'triggerTestNotification',
 ] as const;
 
 /** Validates the parts of the JS host boundary that TypeScript cannot see. */

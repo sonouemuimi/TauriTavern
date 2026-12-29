@@ -5,6 +5,7 @@ use url::Url;
 
 use crate::dto::stable_diffusion_dto::{SdRouteResponseDto, SdRouteResponseKindDto};
 use crate::errors::ApplicationError;
+use crate::services::generation_runtime::GenerationRuntime;
 use crate::services::request_cancellation::CancellationRegistry;
 use tt_domain::models::secret::SecretKeys;
 use tt_ports::repositories::secret_repository::SecretRepository;
@@ -23,6 +24,7 @@ const COMFY_WORKFLOW_ROUTES: [&str; 5] = [
 pub struct StableDiffusionService {
     repository: Arc<dyn StableDiffusionRepository>,
     secret_repository: Arc<dyn SecretRepository>,
+    generation_runtime: Arc<GenerationRuntime>,
     active_requests: CancellationRegistry,
 }
 
@@ -30,10 +32,12 @@ impl StableDiffusionService {
     pub fn new(
         repository: Arc<dyn StableDiffusionRepository>,
         secret_repository: Arc<dyn SecretRepository>,
+        generation_runtime: Arc<GenerationRuntime>,
     ) -> Self {
         Self {
             repository,
             secret_repository,
+            generation_runtime,
             active_requests: CancellationRegistry::default(),
         }
     }
@@ -86,20 +90,26 @@ impl StableDiffusionService {
         };
 
         let request = self.active_requests.register(request_id)?;
+        let background_task_id = format!("sd:{request_id}");
         let result = self
-            .repository
-            .handle(
-                SdRouteRequest {
-                    path,
-                    body,
-                    credentials,
-                },
-                request.receiver(),
-            )
+            .generation_runtime
+            .run_quiet_background_task(&background_task_id, async {
+                self.repository
+                    .handle(
+                        SdRouteRequest {
+                            path,
+                            body,
+                            credentials,
+                        },
+                        request.receiver(),
+                    )
+                    .await
+                    .map_err(ApplicationError::from)
+            })
             .await;
         drop(request);
 
-        let response = result.map_err(ApplicationError::from)?;
+        let response = result?;
 
         Ok(SdRouteResponseDto {
             status: response.status,
@@ -130,5 +140,137 @@ fn text_response(status: u16, message: impl Into<String>) -> SdRouteResponseDto 
         status,
         kind: SdRouteResponseKindDto::Text,
         body: Value::String(message.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use serde_json::json;
+    use tokio::sync::watch;
+    use tt_domain::errors::DomainError;
+    use tt_domain::models::secret::Secrets;
+    use tt_ports::generation_background::{
+        GenerationBackgroundOutcome, GenerationBackgroundRuntime, GenerationNotice,
+    };
+    use tt_ports::repositories::stable_diffusion_repository::SdRouteResponse;
+
+    use super::*;
+
+    struct StubSdRepo;
+
+    #[async_trait]
+    impl StableDiffusionRepository for StubSdRepo {
+        async fn handle(
+            &self,
+            _request: SdRouteRequest,
+            _cancel: watch::Receiver<bool>,
+        ) -> Result<SdRouteResponse, DomainError> {
+            Ok(SdRouteResponse {
+                status: 200,
+                kind: SdRouteResponseKind::Json,
+                body: json!({ "ok": true }),
+            })
+        }
+    }
+
+    struct StubSecretRepo;
+
+    #[async_trait]
+    impl SecretRepository for StubSecretRepo {
+        async fn save(&self, _secrets: &Secrets) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn load(&self) -> Result<Secrets, DomainError> {
+            Ok(Secrets::default())
+        }
+
+        async fn clear_cache(&self) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn write_secret(
+            &self,
+            _key: &str,
+            _value: &str,
+            _label: &str,
+        ) -> Result<String, DomainError> {
+            Ok(String::new())
+        }
+
+        async fn read_secret(
+            &self,
+            _key: &str,
+            _id: Option<&str>,
+        ) -> Result<Option<String>, DomainError> {
+            Ok(None)
+        }
+
+        async fn delete_secret(&self, _key: &str, _id: Option<&str>) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn rotate_secret(&self, _key: &str, _id: &str) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn rename_secret(
+            &self,
+            _key: &str,
+            _id: &str,
+            _label: &str,
+        ) -> Result<(), DomainError> {
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingBackground {
+        events: Mutex<Vec<String>>,
+    }
+
+    impl GenerationBackgroundRuntime for RecordingBackground {
+        fn start(&self, task_id: &str, notice: GenerationNotice) -> Result<bool, DomainError> {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("start:{task_id}:{notice:?}"));
+            Ok(true)
+        }
+
+        fn finish(
+            &self,
+            task_id: &str,
+            outcome: GenerationBackgroundOutcome,
+            notify_completion: bool,
+        ) -> Result<(), DomainError> {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("finish:{task_id}:{outcome:?}:{notify_completion}"));
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn handle_request_holds_quiet_generation_background_lease() {
+        let background = Arc::new(RecordingBackground::default());
+        let runtime = Arc::new(GenerationRuntime::new(Some(background.clone()), true));
+        let service =
+            StableDiffusionService::new(Arc::new(StubSdRepo), Arc::new(StubSecretRepo), runtime);
+
+        let response = service
+            .handle_request("img-1", "comfy/generate".to_string(), json!({}))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            *background.events.lock().unwrap(),
+            ["start:sd:img-1:Quiet", "finish:sd:img-1:Succeeded:false"]
+        );
     }
 }

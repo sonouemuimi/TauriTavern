@@ -19,6 +19,8 @@ export {};
  *   | 'build_openai_logit_bias'
  *   | 'bulk_merge_character_card_data'
  *   | 'call_legacy_mcp_tool'
+ *   | 'begin_generation_background_lease'
+ *   | 'end_generation_background_lease'
  *   | 'cancel_generation'
  *   | 'close_generation_stream'
  *   | 'cancel_data_archive_job'

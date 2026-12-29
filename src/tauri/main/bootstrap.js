@@ -335,11 +335,38 @@ export function bootstrapTauriMain() {
         }
     };
 
+    const nextExternalLeaseId = createTraceIdFactory('ext');
+    const protectExternalRequest = async (_requestUrl, run) => {
+        const leaseId = nextExternalLeaseId();
+        let acquired = false;
+        try {
+            await context.safeInvoke('begin_generation_background_lease', { leaseId });
+            acquired = true;
+        } catch (error) {
+            console.debug('TauriTavern: Failed to begin external background lease:', error);
+        }
+
+        let succeeded = false;
+        try {
+            const response = await run();
+            succeeded = Boolean(response?.ok);
+            return response;
+        } finally {
+            if (acquired) {
+                void context.safeInvoke('end_generation_background_lease', { leaseId, succeeded })
+                    .catch((error) => {
+                        console.debug('TauriTavern: Failed to end external background lease:', error);
+                    });
+            }
+        }
+    };
+
     const interceptors = createInterceptors({
         originalFetch: window.fetch.bind(window),
         canHandleRequest,
         toUrl,
         routeRequest,
+        protectExternalRequest,
     });
     const downloadBridge = createDownloadBridge({
         deliverBlob,

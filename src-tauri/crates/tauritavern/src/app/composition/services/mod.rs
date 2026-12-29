@@ -204,6 +204,7 @@ pub(super) async fn build(
     let stable_diffusion_service = Arc::new(StableDiffusionService::new(
         repositories.stable_diffusion_repository.clone(),
         repositories.secret_repository.clone(),
+        generation_runtime.clone(),
     ));
     let translate_service = Arc::new(TranslateService::new(
         repositories.translate_repository.clone(),

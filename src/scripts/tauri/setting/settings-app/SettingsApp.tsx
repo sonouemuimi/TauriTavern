@@ -131,6 +131,26 @@ function SettingsApp({
                     />
                 </SettingRow>
 
+                {capabilities.supportsAndroidTestNotification && (
+                    <SettingRow
+                        label={tr('Watch Notification Test')}
+                        hint={tr('Uses the high-priority completion channel to test watch vibration. For the 5s option, lock your screen right after tapping.')}
+                    >
+                        <div className="tt-settings-action-grid">
+                            <ActionButton
+                                label={tr('Send Test Notification Now')}
+                                icon="fa-bell"
+                                onClick={() => void actions.triggerTestNotification(0)}
+                            />
+                            <ActionButton
+                                label={tr('Send in 5s (Lock Screen Test)')}
+                                icon="fa-clock"
+                                onClick={() => void actions.triggerTestNotification(5)}
+                            />
+                        </div>
+                    </SettingRow>
+                )}
+
                 {capabilities.supportsCloseToTrayOnClose && (
                     <SettingRow
                         label={tr('Minimize to tray on close (Windows)')}

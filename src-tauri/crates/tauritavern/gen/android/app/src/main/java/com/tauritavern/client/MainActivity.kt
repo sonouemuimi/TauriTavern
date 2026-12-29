@@ -1,14 +1,21 @@
 package com.tauritavern.client
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import android.view.ActionMode
+import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebChromeClient
+import org.json.JSONTokener
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -93,10 +100,42 @@ class MainActivity : TauriActivity(), AndroidWebFullscreenHost {
 
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
+    webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
     webView.addJavascriptInterface(aiGenerationJsBridge, AndroidAiGenerationJsBridge.INTERFACE_NAME)
     webView.addJavascriptInterface(systemUiJsBridge, AndroidSystemUiJsBridge.INTERFACE_NAME)
     windowLayout.onWebViewAvailable()
     sharePayloadDispatcher.requestDispatch()
+  }
+
+  override fun onActionModeStarted(mode: ActionMode?) {
+    super.onActionModeStarted(mode)
+    val actionMode = mode ?: return
+    if (actionMode.type != ActionMode.TYPE_FLOATING) {
+      return
+    }
+
+    val menu = actionMode.menu ?: return
+    if (menu.findItem(MENU_ID_BROWSER_SEARCH) == null) {
+      menu
+        .add(Menu.NONE, MENU_ID_BROWSER_SEARCH, MENU_ORDER_BROWSER_SEARCH, getString(R.string.action_mode_browser_search))
+        .setOnMenuItemClickListener {
+          handleSelectionLookup(actionMode) { text ->
+            "https://www.bing.com/search?q=${Uri.encode(text)}"
+          }
+          true
+        }
+    }
+    if (menu.findItem(MENU_ID_ZDIC_LOOKUP) == null) {
+      menu
+        .add(Menu.NONE, MENU_ID_ZDIC_LOOKUP, MENU_ORDER_ZDIC_LOOKUP, getString(R.string.action_mode_zdic_lookup))
+        .setOnMenuItemClickListener {
+          handleSelectionLookup(actionMode) { text ->
+            "https://www.zdic.net/hans/${Uri.encode(text)}"
+          }
+          true
+        }
+    }
   }
 
   override fun onResume() {
@@ -161,6 +200,51 @@ class MainActivity : TauriActivity(), AndroidWebFullscreenHost {
     }
   }
 
+  private fun handleSelectionLookup(actionMode: ActionMode, urlBuilder: (String) -> String) {
+    val currentWebView = webView
+    if (currentWebView == null) {
+      actionMode.finish()
+      return
+    }
+
+    currentWebView.evaluateJavascript("window.getSelection ? window.getSelection().toString() : ''") { rawResult ->
+      try {
+        val selectedText = decodeSelectionText(rawResult)
+        if (selectedText.isNotEmpty()) {
+          openExternalBrowser(urlBuilder(selectedText))
+        }
+      } finally {
+        actionMode.finish()
+      }
+    }
+  }
+
+  private fun decodeSelectionText(rawJsResult: String?): String {
+    if (rawJsResult.isNullOrBlank() || rawJsResult == "null") {
+      return ""
+    }
+    return try {
+      val parsed = JSONTokener(rawJsResult).nextValue()
+      (parsed as? String)?.trim().orEmpty()
+    } catch (error: Exception) {
+      Log.w(LOG_TAG, "Failed to decode WebView selection text", error)
+      ""
+    }
+  }
+
+  private fun openExternalBrowser(url: String) {
+    try {
+      val browserIntent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+          addCategory(Intent.CATEGORY_BROWSABLE)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      startActivity(browserIntent)
+    } catch (error: ActivityNotFoundException) {
+      Log.w(LOG_TAG, "No external browser available to open URL: $url", error)
+    }
+  }
+
   private fun runOnBackground(task: () -> Unit) {
     try {
       backgroundExecutor.execute(task)
@@ -169,4 +253,11 @@ class MainActivity : TauriActivity(), AndroidWebFullscreenHost {
     }
   }
 
+  companion object {
+    private const val LOG_TAG = "TauriTavernMain"
+    private const val MENU_ID_BROWSER_SEARCH = 0x54540001
+    private const val MENU_ID_ZDIC_LOOKUP = 0x54540002
+    private const val MENU_ORDER_BROWSER_SEARCH = Menu.CATEGORY_SECONDARY + 1
+    private const val MENU_ORDER_ZDIC_LOOKUP = Menu.CATEGORY_SECONDARY + 2
+  }
 }

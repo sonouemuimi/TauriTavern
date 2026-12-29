@@ -5,6 +5,8 @@
     <string name="notification_channel_ai_generation_description">在后台保持 AI 生成不中断</string>
     <string name="notification_channel_ai_live_updates_name">AI 实时更新</string>
     <string name="notification_channel_ai_live_updates_description">用于 AI 生成过程的实时通知更新</string>
+    <string name="notification_channel_ai_completion_alert_name">AI 完成提醒</string>
+    <string name="notification_channel_ai_completion_alert_description">AI 生成完成后的高优先级震动提醒（适配手机与手表通知推送）</string>
 
     <string name="notification_ai_keepalive_title">少女祈祷中</string>
     <string name="notification_ai_keepalive_body">TauriTavern 将在后台持续生成，请勿划掉</string>
@@ -21,4 +23,10 @@
     <string name="notification_ai_failed_body">点按返回 TauriTavern</string>
     <string name="notification_ai_failed_body_with_code">错误 %1$d • 点按返回 TauriTavern</string>
     <string name="notification_ai_failed_short">失败</string>
+
+    <string name="notification_ai_test_title">手表通知测试</string>
+    <string name="notification_ai_test_body">如果你看到这条提醒或手表震动了，说明高优先级完成通知已生效</string>
+
+    <string name="action_mode_browser_search">浏览器搜索</string>
+    <string name="action_mode_zdic_lookup">查汉典</string>
 </resources>

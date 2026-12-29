@@ -407,6 +407,8 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::generation_commands::read_generation_stream,
         super::generation_commands::close_generation_stream,
         super::generation_commands::cancel_generation,
+        super::generation_commands::begin_generation_background_lease,
+        super::generation_commands::end_generation_background_lease,
         // SearXNG compatibility search
         super::searxng_search_commands::search_searxng,
         // CORS proxy compatibility

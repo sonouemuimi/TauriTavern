@@ -449,6 +449,26 @@ async function setRequestProxy(settings) {
     }
 }
 
+async function triggerAndroidTestNotification(delaySeconds) {
+    const bridge = globalThis?.TauriTavernAndroidAiBridge;
+    if (typeof bridge?.triggerTestNotification !== 'function') {
+        toastr.warning(translate('Test notifications are only available on Android.'));
+        return;
+    }
+
+    const delay = Math.max(0, Math.round(Number(delaySeconds) || 0));
+    bridge.triggerTestNotification(delay);
+    if (delay > 0) {
+        toastr.info(
+            translate(
+                'Please press the power button now to lock your screen. A test notification will be sent to your watch in 5 seconds.',
+            ),
+        );
+    } else {
+        toastr.info(translate('Test notification sent.'));
+    }
+}
+
 function createSettingsActions(backgroundOptions) {
     return {
         chooseDataRoot: () => runTaskOrPopup(chooseDataRoot),
@@ -478,6 +498,7 @@ function createSettingsActions(backgroundOptions) {
             const { openSyncPopup } = await import('./sync-popup.js');
             await openSyncPopup();
         }),
+        triggerTestNotification: (delaySeconds) => runTaskOrPopup(() => triggerAndroidTestNotification(delaySeconds)),
     };
 }
 

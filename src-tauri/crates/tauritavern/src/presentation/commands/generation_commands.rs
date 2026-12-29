@@ -76,3 +76,36 @@ pub fn cancel_generation(
         .cancel_request(&request_id);
     Ok(())
 }
+
+#[tauri::command]
+pub fn begin_generation_background_lease(
+    lease_id: String,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<(), CommandError> {
+    let lease_id = normalize_request_id(&lease_id)?;
+    let task_id = format!("ext-bg:{lease_id}");
+    log_command(format!("begin_generation_background_lease {}", task_id));
+
+    app_state
+        .services
+        .generation_runtime
+        .begin_quiet_background_lease(&task_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn end_generation_background_lease(
+    lease_id: String,
+    succeeded: Option<bool>,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<(), CommandError> {
+    let lease_id = normalize_request_id(&lease_id)?;
+    let task_id = format!("ext-bg:{lease_id}");
+    log_command(format!("end_generation_background_lease {}", task_id));
+
+    app_state
+        .services
+        .generation_runtime
+        .end_quiet_background_lease(&task_id, succeeded.unwrap_or(true));
+    Ok(())
+}

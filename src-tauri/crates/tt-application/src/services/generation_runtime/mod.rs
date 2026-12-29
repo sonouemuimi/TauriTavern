@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 use tokio::sync::watch;
@@ -29,6 +30,7 @@ pub struct GenerationRuntime {
     notifications_enabled: AtomicBool,
     streams: StreamSessionRegistry,
     requests: CancellationRegistry,
+    external_leases: Mutex<HashMap<String, GenerationBackgroundLease>>,
 }
 
 impl GenerationRuntime {
@@ -41,6 +43,7 @@ impl GenerationRuntime {
             notifications_enabled: AtomicBool::new(notifications_enabled),
             streams: StreamSessionRegistry::default(),
             requests: CancellationRegistry::default(),
+            external_leases: Mutex::new(HashMap::new()),
         }
     }
 
@@ -102,6 +105,47 @@ impl GenerationRuntime {
 
     pub fn cancel_request(&self, request_id: &str) -> bool {
         self.requests.cancel(request_id)
+    }
+
+    pub async fn run_quiet_background_task<T>(
+        &self,
+        task_id: &str,
+        task: impl Future<Output = Result<T, ApplicationError>>,
+    ) -> Result<T, ApplicationError> {
+        let background =
+            GenerationBackgroundLease::start(self.background.as_ref(), task_id, self.notice(true));
+        let result = task.await;
+        background.complete(background_outcome(&result), false);
+        result
+    }
+
+    pub fn begin_quiet_background_lease(&self, lease_id: &str) {
+        let lease =
+            GenerationBackgroundLease::start(self.background.as_ref(), lease_id, self.notice(true));
+        let previous = self
+            .external_leases
+            .lock()
+            .expect("external generation background lease mutex poisoned")
+            .insert(lease_id.to_string(), lease);
+        if let Some(previous) = previous {
+            previous.complete(GenerationBackgroundOutcome::Cancelled, false);
+        }
+    }
+
+    pub fn end_quiet_background_lease(&self, lease_id: &str, succeeded: bool) {
+        let lease = self
+            .external_leases
+            .lock()
+            .expect("external generation background lease mutex poisoned")
+            .remove(lease_id);
+        if let Some(lease) = lease {
+            let outcome = if succeeded {
+                GenerationBackgroundOutcome::Succeeded
+            } else {
+                GenerationBackgroundOutcome::Failed { status_code: None }
+            };
+            lease.complete(outcome, false);
+        }
     }
     /// `generate` sends the upstream stream events and returns when the upstream stream ends.
     pub async fn start_stream<F, Fut>(
@@ -444,5 +488,60 @@ mod tests {
         assert!(runtime.close_stream("stream-cancelled").await);
         interrupt_done_rx.await.unwrap();
         assert_eq!(cleanups.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn quiet_background_tasks_and_external_leases_protect_without_completion_alerts() {
+        #[derive(Default)]
+        struct RecordingBackground {
+            events: Mutex<Vec<String>>,
+        }
+
+        impl GenerationBackgroundRuntime for RecordingBackground {
+            fn start(&self, task_id: &str, notice: GenerationNotice) -> Result<bool, DomainError> {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("start:{task_id}:{notice:?}"));
+                Ok(true)
+            }
+
+            fn finish(
+                &self,
+                task_id: &str,
+                outcome: GenerationBackgroundOutcome,
+                notify_completion: bool,
+            ) -> Result<(), DomainError> {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("finish:{task_id}:{outcome:?}:{notify_completion}"));
+                Ok(())
+            }
+        }
+
+        let recording = Arc::new(RecordingBackground::default());
+        let runtime = GenerationRuntime::new(Some(recording.clone()), true);
+
+        let value = runtime
+            .run_quiet_background_task("sd:req-1", async { Ok::<_, ApplicationError>(7) })
+            .await
+            .unwrap();
+        assert_eq!(value, 7);
+
+        runtime.begin_quiet_background_lease("ext-bg:lease-1");
+        runtime.end_quiet_background_lease("ext-bg:lease-1", true);
+        // Ending an already-released lease is a no-op.
+        runtime.end_quiet_background_lease("ext-bg:lease-1", false);
+
+        assert_eq!(
+            *recording.events.lock().unwrap(),
+            [
+                "start:sd:req-1:Quiet",
+                "finish:sd:req-1:Succeeded:false",
+                "start:ext-bg:lease-1:Quiet",
+                "finish:ext-bg:lease-1:Succeeded:false",
+            ]
+        );
     }
 }
