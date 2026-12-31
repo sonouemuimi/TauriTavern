@@ -222,6 +222,24 @@ test('Android native foreground service, watch alert channel, test bridge, and s
     assert.match(zhStrings, /name="notification_ai_done_title_with_char">%1\$s 回复已就绪</);
     assert.match(zhStrings, /name="notification_ai_live_title">AI 生成中</);
     assert.match(zhStrings, /name="notification_ai_live_body">已输出 Token：%1\$d</);
+
+    const resumeCover = fs.readFileSync(path.join(ANDROID_KOTLIN_ROOT, 'AndroidWebViewResumeCover.kt'), 'utf8');
+    assert.match(resumeCover, /PixelCopy\.request\(/);
+    assert.match(resumeCover, /HandlerThread\(/);
+    assert.match(resumeCover, /ImageView\.ScaleType\.MATRIX/);
+    assert.match(resumeCover, /isClickable = false/);
+    assert.match(resumeCover, /isFocusable = false/);
+    assert.match(resumeCover, /IMPORTANT_FOR_ACCESSIBILITY_NO/);
+    assert.match(resumeCover, /postVisualStateCallback\(/);
+    assert.match(resumeCover, /SHORT_BACKGROUND_THRESHOLD_MS\s*=\s*2_000L/);
+    assert.match(resumeCover, /TILE_RASTER_BUFFER_MS\s*=\s*170L/);
+    assert.match(resumeCover, /HARD_MAX_COVER_MS\s*=\s*450L/);
+    assert.match(resumeCover, /setImageDrawable\(null\)/);
+    assert.doesNotMatch(mainActivity, /offscreenPreRaster/);
+    assert.match(mainActivity, /webViewResumeCover\.onPause\(\)/);
+    assert.match(mainActivity, /webViewResumeCover\.onStop\(\)/);
+    assert.match(mainActivity, /webViewResumeCover\.onResume\(\)/);
+    assert.match(mainActivity, /webViewResumeCover\.onDestroy\(\)/);
 });
 
 test('streaming progress reports main and quiet plugin generations with distinct mode flags without prompting on quiet tasks', async () => {

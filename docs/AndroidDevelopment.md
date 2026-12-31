@@ -158,6 +158,7 @@ Android AI 生成使用任务级 `dataSync` Foreground Service。Rust 生成运�
 - 每次发送完成通知或测试通知前先取消上一条完成通知 ID 并递增分配新 ID，避免固定 ID 静默覆写；
 - 设置页在 Android 上通过 `TauriTavernAndroidAiBridge.triggerTestNotification(delaySeconds)` 提供立即与 5 秒延迟（适配锁屏测手表）的高优先级测试通知，测试通知不受 `isForegroundInteractive()` 拦截；
 - `MainActivity.onActionModeStarted` 为文本浮动选区菜单追加「浏览器搜索」与「查汉典」，通过系统默认外部浏览器打开而不手改 `generated/RustWebView.kt`。
+- 后台切回防闪烁遮罩（`AndroidWebViewResumeCover.kt`）：在 `MainActivity.onPause()` 时通过 `PixelCopy` + 独立后台 `HandlerThread` 异步截取 `WebView` 可视区域，仅在 `onStop()` 真正不可见后将非交互式 `ScaleType.MATRIX` `ImageView` 遮罩挂到 `WebView` 上方（底层 `WebView` 保持 `VISIBLE`，不开启 `offscreenPreRaster` 以节省后台显存与电量）；切回前台 `onResume()` 时，短后台（`< 2s`）经 `PreDraw` + `postVisualStateCallback` 立即淡出，长后台额外缓冲 `170ms` 等待 Chromium 重绘 GPU 瓦片后再 `90ms` 淡出并受 `450ms` 硬超时兜底，尺寸变化（旋转/小窗）自动丢弃旧图，释放前严格先 `setImageDrawable(null)` 再 `recycle()`。
 
 维护原则：
 

@@ -62,6 +62,15 @@ class MainActivity : TauriActivity(), AndroidWebFullscreenHost {
       windowLayout = windowLayout,
     )
   }
+  private val webViewResumeCover: AndroidWebViewResumeCover by lazy {
+    AndroidWebViewResumeCover(
+      window = window,
+      contentRootProvider = { window.decorView.findViewById<ViewGroup>(android.R.id.content) },
+      webViewProvider = { webView },
+      isWebFullscreenActive = { webFullscreenController.isShowing() },
+      mainHandler = mainHandler,
+    )
+  }
 
   val sharedUris = SharedUriRegistry()
 
@@ -96,6 +105,7 @@ class MainActivity : TauriActivity(), AndroidWebFullscreenHost {
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     windowLayout.onConfigurationChanged()
+    webViewResumeCover.onConfigurationChanged()
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -144,12 +154,19 @@ class MainActivity : TauriActivity(), AndroidWebFullscreenHost {
       AndroidAppPresence.setActivityResumed(true),
     )
     windowLayout.onResume()
+    webViewResumeCover.onResume()
     sharePayloadDispatcher.requestDispatch()
   }
 
   override fun onPause() {
     AndroidAppPresence.setActivityResumed(false)
+    webViewResumeCover.onPause()
     super.onPause()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    webViewResumeCover.onStop()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -162,12 +179,16 @@ class MainActivity : TauriActivity(), AndroidWebFullscreenHost {
   override fun showWebFullscreenView(
     view: View,
     callback: WebChromeClient.CustomViewCallback,
-  ): Boolean = webFullscreenController.show(view, callback)
+  ): Boolean {
+    webViewResumeCover.dismissImmediately()
+    return webFullscreenController.show(view, callback)
+  }
 
   override fun hideWebFullscreenView(): Boolean = webFullscreenController.hide()
 
   override fun onDestroy() {
     isActivityDestroyed = true
+    webViewResumeCover.onDestroy()
     mainHandler.removeCallbacksAndMessages(null)
     backgroundExecutor.shutdownNow()
     super.onDestroy()

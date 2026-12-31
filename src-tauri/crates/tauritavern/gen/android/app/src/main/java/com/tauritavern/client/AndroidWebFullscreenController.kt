@@ -19,6 +19,8 @@ class AndroidWebFullscreenController(
   private var fullscreenContainer: FrameLayout? = null
   private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
 
+  fun isShowing(): Boolean = fullscreenContainer != null
+
   fun show(view: View, callback: WebChromeClient.CustomViewCallback): Boolean {
     hide()
 
