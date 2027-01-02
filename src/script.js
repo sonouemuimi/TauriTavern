@@ -14,7 +14,7 @@ import {
 import { getClientVersion as getBridgeClientVersion, getTauriTavernSettings, invoke, updateTauriTavernSettings } from './tauri-bridge.js';
 import { SILLYTAVERN_COMPAT_VERSION } from './compat-version.js';
 import { getPromptCacheUsage } from './scripts/util/prompt-cache-usage.js';
-import { formatGenerationTimer, updateMessageGenerationInfo } from './scripts/message-generation-info.js';
+import { formatGenerationTimer, hasVisibleStreamToken, updateMessageGenerationInfo } from './scripts/message-generation-info.js';
 import { registerLifecycleFlushHandler } from './tauri/main/services/lifecycle/lifecycle-flush-service.js';
 import {
     prepareMesTextHtmlWithRuntimePolicy,
@@ -4774,7 +4774,7 @@ class StreamingProcessor {
             for await (const { text, swipes, logprobs, toolCalls, state } of this.generator()) {
                 const now = Date.now();
                 timestamps.push(now);
-                if (!this.timeToFirstToken) {
+                if (this.timeToFirstToken === null && hasVisibleStreamToken({ text, swipes, toolCalls, state })) {
                     this.timeToFirstToken = now - this.createdAt.getTime();
                 }
                 if (this.isStopped || this.abortController.signal.aborted) {

@@ -1,6 +1,28 @@
 // @ts-check
 
 /**
+ * @param {() => void} listener
+ * @returns {() => void}
+ */
+function defaultSubscribeVisibilityChange(listener) {
+    /** @type {Array<() => void>} */
+    const unsubscribers = [];
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', listener);
+        unsubscribers.push(() => document.removeEventListener('visibilitychange', listener));
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('blur', listener);
+        unsubscribers.push(() => window.removeEventListener('blur', listener));
+    }
+    return () => {
+        for (const unsubscribe of unsubscribers) {
+            unsubscribe();
+        }
+    };
+}
+
+/**
  * @param {{
  *   enabled: boolean;
  *   isMainGeneration: boolean;
@@ -30,6 +52,9 @@ function createStreamProgressReporter({
             reportStreamChunk() {
                 // no-op
             },
+            flushProgress() {
+                // no-op
+            },
         };
     }
 
@@ -40,49 +65,62 @@ function createStreamProgressReporter({
     let lastTokenCharCount = 0;
     let lastTokenReportAt = 0;
 
+    /** @param {{ force?: boolean | undefined }} [options] */
+    function flushProgress({ force = false } = {}) {
+        if (!shouldReport() || outputChars === 0) {
+            return;
+        }
+
+        const now = Date.now();
+        if (!force) {
+            const shouldCompute = now - lastTokenReportAt >= progressThrottleMs
+                && outputChars - lastTokenCharCount >= progressMinCharsDelta;
+
+            if (!shouldCompute) {
+                return;
+            }
+        } else if (outputChars === lastTokenCharCount && lastTokenCount > 0) {
+            return;
+        }
+
+        lastTokenReportAt = now;
+        const charCountAtRequest = outputChars;
+        const textSnapshot = outputChunks.join('');
+        outputChunks.length = 0;
+        outputChunks.push(textSnapshot);
+
+        const normalized = estimateTokenCount(textSnapshot);
+        lastTokenCharCount = charCountAtRequest;
+
+        if (normalized === lastTokenCount) {
+            return;
+        }
+
+        lastTokenCount = normalized;
+        statusBridge.reportProgress(normalized, { isMainGeneration });
+    }
+
     return {
         /** @param {string} data */
         reportStreamChunk(data) {
-            if (!shouldReport()) {
-                return;
-            }
-
             try {
                 const text = chunkText(data);
                 if (!text) {
                     return;
                 }
 
+                // Always accumulate streamed output even while in the foreground so switching
+                // to the background mid-generation reports the true running token total instead
+                // of starting from zero.
                 outputChunks.push(text);
                 outputChars += text.length;
 
-                const now = Date.now();
-                const shouldCompute = now - lastTokenReportAt >= progressThrottleMs
-                    && outputChars - lastTokenCharCount >= progressMinCharsDelta;
-
-                if (!shouldCompute) {
-                    return;
-                }
-
-                lastTokenReportAt = now;
-                const charCountAtRequest = outputChars;
-                const textSnapshot = outputChunks.join('');
-                outputChunks.length = 0;
-                outputChunks.push(textSnapshot);
-
-                const normalized = estimateTokenCount(textSnapshot);
-                lastTokenCharCount = charCountAtRequest;
-
-                if (normalized === lastTokenCount) {
-                    return;
-                }
-
-                lastTokenCount = normalized;
-                statusBridge.reportProgress(normalized, { isMainGeneration });
+                flushProgress();
             } catch {
                 // Ignore non-JSON chunks (for example keep-alives).
             }
         },
+        flushProgress,
     };
 }
 
@@ -108,6 +146,7 @@ function createStreamProgressReporter({
  *   estimateTokenCount: (text: string) => number;
  *   progressThrottleMs: number;
  *   progressMinCharsDelta: number;
+ *   subscribeVisibilityChange?: ((listener: () => void) => () => void) | undefined;
  * }} deps
  */
 export function createGenerationLifecycleService({
@@ -119,6 +158,7 @@ export function createGenerationLifecycleService({
     estimateTokenCount,
     progressThrottleMs,
     progressMinCharsDelta,
+    subscribeVisibilityChange = defaultSubscribeVisibilityChange,
 }) {
     let activeCount = 0;
 
@@ -164,12 +204,14 @@ export function createGenerationLifecycleService({
         createLifecycle({ quiet, isMainGeneration = !quiet, chunkText }) {
             let active = false;
             let canReportProgress = quiet;
+            /** @type {(() => void) | null} */
+            let unsubscribeVisibility = null;
             const progressReporter = createStreamProgressReporter({
                 enabled: true,
                 isMainGeneration,
                 chunkText,
                 statusBridge,
-                shouldReport: () => canReportProgress && shouldNotifyCompletion(),
+                shouldReport: () => active && canReportProgress && shouldNotifyCompletion(),
                 estimateTokenCount,
                 progressThrottleMs,
                 progressMinCharsDelta,
@@ -183,11 +225,17 @@ export function createGenerationLifecycleService({
 
                     active = true;
                     activeCount += 1;
+                    unsubscribeVisibility = subscribeVisibilityChange(() => {
+                        progressReporter.flushProgress({ force: true });
+                    });
 
                     if (!quiet) {
                         void notificationService.prepareForGeneration()
                             .then((allowed) => {
                                 canReportProgress = allowed;
+                                if (allowed && active) {
+                                    progressReporter.flushProgress({ force: true });
+                                }
                             })
                             .catch((error) => {
                                 console.error('Failed to prepare notification permission:', error);
@@ -210,6 +258,8 @@ export function createGenerationLifecycleService({
 
                     active = false;
                     activeCount -= 1;
+                    unsubscribeVisibility?.();
+                    unsubscribeVisibility = null;
 
                     if (activeCount !== 0) {
                         return;

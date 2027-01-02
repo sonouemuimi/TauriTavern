@@ -165,6 +165,22 @@ function extractOpenAiChunkText(data) {
     } else if (typeof delta?.reasoning === 'string') {
         text += delta.reasoning;
     }
+    // Claude Messages streaming chunks (content_block_delta)
+    if (typeof parsed?.delta?.text === 'string') {
+        text += parsed.delta.text;
+    }
+    if (typeof parsed?.delta?.thinking === 'string') {
+        text += parsed.delta.thinking;
+    }
+    // Gemini generateContent streaming chunks
+    const parts = parsed?.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts)) {
+        for (const part of parts) {
+            if (typeof part?.text === 'string') {
+                text += part.text;
+            }
+        }
+    }
     return text;
 }
 

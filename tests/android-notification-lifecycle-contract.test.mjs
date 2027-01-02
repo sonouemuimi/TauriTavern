@@ -306,3 +306,89 @@ test('streaming progress reports main and quiet plugin generations with distinct
         ['onGenerationProgressForMode', 'main-reply-text'.length, true],
     ]);
 });
+
+test('mid-stream switch to background reports cumulative tokens including foreground output', async () => {
+    const calls = [];
+    let inBackground = false;
+    let visibilityListener = null;
+    let unsubscribed = false;
+
+    const bridge = {
+        has(methodName) {
+            return ['supportsLiveUpdates', 'supportsNativeCompletion', 'onGenerationProgressForMode'].includes(methodName);
+        },
+        get(methodName) {
+            return methodName === 'supportsLiveUpdates' || methodName === 'supportsNativeCompletion';
+        },
+        call(methodName, ...args) {
+            calls.push([methodName, ...args]);
+            return true;
+        },
+    };
+    const statusBridge = createGenerationStatusBridge({ bridge });
+    const service = createGenerationLifecycleService({
+        notificationService: {
+            prepareForGeneration: async () => true,
+            notifyIfAllowed: async () => {},
+        },
+        statusBridge,
+        shouldNotifyCompletion: () => inBackground,
+        getNotificationTexts: () => ({
+            successTitle: 'done',
+            successBody: 'done',
+            failureTitle: 'failed',
+            failureBody: 'failed',
+        }),
+        normalizeFailureNotificationBody: (message) => message,
+        estimateTokenCount: (text) => text.length,
+        progressThrottleMs: 1500,
+        progressMinCharsDelta: 40,
+        subscribeVisibilityChange: (listener) => {
+            visibilityListener = listener;
+            return () => {
+                unsubscribed = true;
+                visibilityListener = null;
+            };
+        },
+    });
+
+    const lifecycle = service.createLifecycle({
+        quiet: false,
+        isMainGeneration: true,
+        chunkText: (data) => data,
+    });
+    lifecycle.begin();
+    await Promise.resolve();
+
+    // Stream text while in foreground: nothing should be reported yet, but chars must accumulate.
+    lifecycle.reportStreamChunk('foreground-part-1-');
+    lifecycle.reportStreamChunk('foreground-part-2');
+    assert.deepEqual(calls, []);
+
+    // Switch to background mid-stream: immediately reports full accumulated count, not 0.
+    inBackground = true;
+    assert.ok(typeof visibilityListener === 'function');
+    visibilityListener();
+    assert.deepEqual(calls, [
+        ['onGenerationProgressForMode', 'foreground-part-1-foreground-part-2'.length, true],
+    ]);
+
+    // Subsequent chunks in background keep accumulating on top of foreground text.
+    lifecycle.reportStreamChunk('x'.repeat(50));
+    // Still throttled by 1500ms unless forced; simulate another visibility trigger with new text.
+    visibilityListener();
+    assert.deepEqual(calls, [
+        ['onGenerationProgressForMode', 'foreground-part-1-foreground-part-2'.length, true],
+        ['onGenerationProgressForMode', 'foreground-part-1-foreground-part-2'.length + 50, true],
+    ]);
+
+    lifecycle.finish({ success: true });
+    assert.equal(unsubscribed, true);
+});
+
+test('TTFT waits for visible stream output instead of empty metadata frames', () => {
+    const scriptJs = fs.readFileSync(path.join(REPO_ROOT, 'src', 'script.js'), 'utf8');
+    const infoJs = fs.readFileSync(path.join(REPO_ROOT, 'src', 'scripts', 'message-generation-info.js'), 'utf8');
+    assert.match(infoJs, /export function hasVisibleStreamToken\(/);
+    assert.match(scriptJs, /this\.timeToFirstToken === null && hasVisibleStreamToken\(\{ text, swipes, toolCalls, state \}\)/);
+});

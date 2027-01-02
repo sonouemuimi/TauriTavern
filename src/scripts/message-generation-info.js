@@ -1,6 +1,29 @@
 import { moment } from '../lib.js';
 import { t } from './i18n.js';
 
+/**
+ * Returns true once a streaming yield contains actual visible output rather than an empty
+ * role/metadata/keep-alive frame or hidden reasoning chunk.
+ */
+export function hasVisibleStreamToken({ text = '', swipes = [], toolCalls = [], state = null } = {}) {
+    if (typeof text === 'string' && text.trim().length > 0) {
+        return true;
+    }
+    if (typeof state?.reasoning === 'string' && state.reasoning.trim().length > 0) {
+        return true;
+    }
+    if (Array.isArray(swipes) && swipes.some((swipe) => typeof swipe === 'string' && swipe.trim().length > 0)) {
+        return true;
+    }
+    if (Array.isArray(state?.images) && state.images.length > 0) {
+        return true;
+    }
+    if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+        return true;
+    }
+    return false;
+}
+
 /** Format the existing generation timer and derive its local token rate once. */
 export function formatGenerationTimer(genStarted, genFinished, tokenCount, reasoningDuration = null, timeToFirstToken = null) {
     if (!genStarted || !genFinished) return {};

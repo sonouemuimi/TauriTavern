@@ -1,7 +1,7 @@
 import { expect, onTestFinished, test } from '@rstest/core';
 import { createFrontend, importFrontend } from '../helpers/frontend.mjs';
 
-const { formatGenerationTimer, updateMessageGenerationInfo } = await importFrontend('scripts/message-generation-info.js');
+const { formatGenerationTimer, hasVisibleStreamToken, updateMessageGenerationInfo } = await importFrontend('scripts/message-generation-info.js');
 const { getPromptCacheUsage } = await importFrontend('scripts/util/prompt-cache-usage.js');
 
 test('message header uses local tokens and clears metadata when changing swipes', () => {
@@ -32,6 +32,17 @@ test('message header uses local tokens and clears metadata when changing swipes'
     expect(element.textContent).toBe('');
     expect(element.querySelector('.mes_generation_cache').title).toBe('');
     expect(formatGenerationTimer(message.gen_started, message.gen_started, 320).tokenRate).toBeNull();
+});
+
+test('hasVisibleStreamToken ignores empty metadata and whitespace-only keepalive frames', () => {
+    expect(hasVisibleStreamToken({})).toBe(false);
+    expect(hasVisibleStreamToken({ text: '', state: { reasoning: '', images: [] }, swipes: [], toolCalls: [] })).toBe(false);
+    expect(hasVisibleStreamToken({ text: '   \n\t  ', state: { reasoning: '  ' } })).toBe(false);
+    expect(hasVisibleStreamToken({ text: '你' })).toBe(true);
+    expect(hasVisibleStreamToken({ text: '', state: { reasoning: 'thinking...' } })).toBe(true);
+    expect(hasVisibleStreamToken({ text: '', swipes: ['', 'alt'] })).toBe(true);
+    expect(hasVisibleStreamToken({ text: '', state: { images: ['data:image/png;base64,AA=='] } })).toBe(true);
+    expect(hasVisibleStreamToken({ text: '', toolCalls: [{ id: 'call_1' }] })).toBe(true);
 });
 
 test('cache usage distinguishes unknown from zero and totals input as each provider counts it', () => {
